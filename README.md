@@ -817,7 +817,7 @@ Each agent has a **charter** (identity, authority, and hard boundaries) and a **
 ## 🧪 Verification driven AI‑Assisted **TDD + Playwright** feedback Loop
 
 - **Unit/Domain tests** (TDD first): `dotnet watch test src/Hackmum.Bethuya.Tests` (using **TUnit**). Every feature begins with a TUnit test.
-- **E2E with Visual Proof**: `dotnet test tests/Hackmum.Bethuya.E2E` (Chromium/WebKit/Firefox; tracing on failures). [\[playwright.dev\]](https://playwright.dev/dotnet/docs/intro) Playwright MCP must capture screenshots of UI changes before completion.
+- **E2E with Visual Proof**: Run the Playwright suite in two configurations because cloud-off tests require the planner to be unavailable and the remaining tests include a planner-success scenario. Set `BETHUYA_BASE_URL` to the active web URL for each run. With cloud integrations and the sample planner disabled, run `dotnet test --project tests/Hackmum.Bethuya.E2E/Hackmum.Bethuya.E2E.csproj -- --filter "TestCategory=CloudOff"`. Then restart with `Planner:EnableDevelopmentSample=true` and run the same command with `--filter "TestCategory!=CloudOff"`. [\[playwright.dev\]](https://playwright.dev/dotnet/docs/intro)
 - Use **Copilot Chat/Edits** to scaffold tests, then harden assertions manually.
 - Prefer `data-test` selectors to keep tests stable with Blazor Blueprint UI. [\[playwright.dev\]](https://playwright.dev/dotnet/docs/intro)
 - **Ralph Loop**: Iterative refinement of code based on automated feedback.
@@ -851,8 +851,8 @@ pwsh ./scripts/load-test.ps1 --rps 2500
 
 ### Prerequisites
 
-- **.NET 10 SDK**, **.NET MAUI** workload, **Aspire** workload. [\[learn.microsoft.com\]](https://learn.microsoft.com/en-us/aspnet/core/blazor/hybrid/tutorials/maui?view=aspnetcore-10.0), [\[learn.microsoft.com\]](https://learn.microsoft.com/en-us/dotnet/aspire/)
-- Platform tooling for your targets (Android/iOS/macOS/Windows). [\[learn.microsoft.com\]](https://learn.microsoft.com/en-us/aspnet/core/blazor/hybrid/tutorials/maui-blazor-web-app?view=aspnetcore-10.0)
+- **.NET 10 SDK**, **Aspire CLI**, and a compatible container runtime for local PostgreSQL/Keycloak. The obsolete Aspire workload is not required. [\[aspire.dev\]](https://aspire.dev/get-started/prerequisites/)
+- For MAUI targets only: **.NET MAUI workload** and platform tooling (Android/iOS/macOS/Windows). [\[learn.microsoft.com\]](https://learn.microsoft.com/en-us/aspnet/core/blazor/hybrid/tutorials/maui-blazor-web-app?view=aspnetcore-10.0)
 
 ### Clone & Restore
 
@@ -862,22 +862,53 @@ cd Bethuya
 dotnet restore
 ```
 
-### Configure AI Providers (privacy‑aware)
+### Local development without cloud accounts
 
-```bash
-# Configure once at Aspire AppHost for local orchestration defaults
-cd AppHost/AppHost
-dotnet user-secrets init
+Run `aspire start --isolated` from the repository root. PostgreSQL, migrations, backend, web, and local Keycloak do not require Azure credentials. Optional cloud integrations default to **disabled locally**, even when credentials remain in user secrets. Disabled/unreachable AI returns HTTP 503 with an actionable message; manual event operations remain available.
 
-# Sensitive flows local-first:
-dotnet user-secrets set "Ai:Provider" "FoundryLocal"
-dotnet user-secrets set "Ai:Fallback"  "Ollama"
+| AppHost configuration switch | Local default | Purpose |
+| --- | --- | --- |
+| `ExternalServices:Foundry:Enabled` | `false` | Provision Microsoft Foundry project/model and wire the hosted planner; inference implementation still required |
+| `ExternalServices:AzureOpenAI:Enabled` | `false` | Allow configured Azure OpenAI chat provider |
+| `ExternalServices:OpenAI:Enabled` | `false` | Allow configured OpenAI chat provider |
+| `ExternalServices:CopilotSdk:Enabled` | `false` | Allow Copilot SDK date recommendations |
+| `ExternalServices:Cloudinary:Enabled` | `false` | Inject Cloudinary upload credentials |
+| `ExternalServices:GitHubOAuth:Enabled` | `false` | Inject GitHub social-connection credentials |
+| `ExternalServices:LinkedInOAuth:Enabled` | `false` | Inject LinkedIn social-connection credentials |
+| `Planner:EnableDevelopmentSample` | `false` | Run deterministic sample planner without Foundry; not real AI |
 
-# Cloud (non-sensitive/public drafts):
-dotnet user-secrets set "AzureOpenAI:Endpoint" "<endpoint>"
-dotnet user-secrets set "AzureOpenAI:ApiKey" "<key>"
-dotnet user-secrets set "OpenAI:ApiKey" "<key>"
+Azure publish retains the existing cloud-enabled defaults, compute environment, and Key Vault secret requirements. Local settings do not weaken production authorization or secret validation. An enabled AI resource is not a core startup dependency: an outage is reported when that feature is invoked.
+
+```powershell
+# Temporary opt-in for this shell; cloud provisioning needs an available Azure account.
+$env:ExternalServices__Foundry__Enabled = "true"
+aspire start --isolated
+Remove-Item Env:\ExternalServices__Foundry__Enabled
+
+# Deterministic sample only, mutually exclusive with Foundry:
+$env:Planner__EnableDevelopmentSample = "true"
+aspire start --isolated
+Remove-Item Env:\Planner__EnableDevelopmentSample
+
+# Persist an individual opt-in in AppHost secrets:
+dotnet user-secrets set "ExternalServices:Cloudinary:Enabled" "true" --project AppHost\AppHost
 ```
+
+### Configure AI Providers (privacy-aware)
+
+Local endpoint defaults alone do not enable a provider. Configure an actual OpenAI-compatible local endpoint/model and explicitly enable it in AppHost configuration:
+
+```powershell
+dotnet user-secrets set "AI:Providers:Ollama:Enabled" "true" --project AppHost\AppHost
+dotnet user-secrets set "AI:Providers:Ollama:Endpoint" "http://localhost:11434/v1" --project AppHost\AppHost
+dotnet user-secrets set "AI:Providers:Ollama:ModelId" "llama3.2" --project AppHost\AppHost
+```
+
+For sensitive flows configure `AI:Providers:FoundryLocal:Enabled`, `Endpoint`, and `ModelId` instead. Sensitive data stays on Foundry Local; cloud fallback is not permitted. Start the selected local inference service separately. Ordinary chat-based agents can use enabled local providers, but the planning-cycle hybrid Responses workflow needs its own enabled endpoint or the explicit development sample; configuring Ollama does not implement a hybrid planner.
+
+Cloud chat providers additionally need `AI:Providers:<Name>:Endpoint`, `ApiKey`, and `ModelId`, along with the corresponding `ExternalServices` opt-in. For Azure OpenAI, the endpoint can be the resource root or its `/openai/v1/` API base. Copilot date recommendations need the Copilot CLI/authentication and their own opt-in; otherwise choose dates manually. A separately hosted Responses planner can use `PlannerInvoker:Enabled=true` and `PlannerInvoker:BaseUrl` in AppHost configuration.
+
+**Hosted planner limitation:** the current bundled implementation is deterministic, not model-backed. Outside explicit development sample mode it returns AI unavailable instead of presenting hard-coded agendas as Foundry inference. Enabling Foundry provisions its resources but does not implement inference; configure a real Responses endpoint for model-backed planning.
 
 _(Foundry Local offers an OpenAI‑compatible API and SDKs for integration.)_ [\[github.com\]](https://github.com/microsoft/Foundry-Local)
 
@@ -885,14 +916,15 @@ _(Foundry Local offers an OpenAI‑compatible API and SDKs for integration.)_ [\
 
 Event creation works without these integrations, but the related buttons/endpoints become useful when configured.
 
-```bash
+```powershell
 # Backend project secrets
-cd src/Hackmum.Bethuya.Backend
+cd src\Hackmum.Bethuya.Backend
 
 # Cloudinary cover uploads (optional locally; required for cover images)
-dotnet user-secrets set "Cloudinary:CloudName" "<cloud-name>"
-dotnet user-secrets set "Cloudinary:ApiKey" "<api-key>"
-dotnet user-secrets set "Cloudinary:ApiSecret" "<api-secret>"
+dotnet user-secrets set "ExternalServices:Cloudinary:Enabled" "true" --project ..\..\AppHost\AppHost
+dotnet user-secrets set "Parameters:cloudinary-cloud-name" "<cloud-name>" --project ..\..\AppHost\AppHost
+dotnet user-secrets set "Parameters:cloudinary-api-key" "<api-key>" --project ..\..\AppHost\AppHost
+dotnet user-secrets set "Parameters:cloudinary-api-secret" "<api-secret>" --project ..\..\AppHost\AppHost
 # Optional:
 dotnet user-secrets set "Cloudinary:UploadPreset" "<signed-upload-preset>"
 

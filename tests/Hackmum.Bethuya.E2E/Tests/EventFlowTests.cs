@@ -4,6 +4,39 @@ namespace Hackmum.Bethuya.E2E.Tests;
 [TestClass]
 public class EventFlowTests : BethuyaE2ETest
 {
+    /// <summary>Verifies manual event operations and actionable AI errors with cloud integrations disabled.</summary>
+    [TestMethod]
+    [TestCategory("CloudOff")]
+    public async Task CloudOff_ShouldAllowManualEventAndReportUnavailableAI()
+    {
+        var output = Path.Combine(Environment.CurrentDirectory, "artifacts", "cloud-off");
+        Directory.CreateDirectory(output);
+        await GotoWithBudgetAsync("/events/plan");
+        await PreparePlanFormAsync();
+        var title = $"Cloud-off Meetup {Guid.CreateVersion7():N}";
+        await Page.GetByPlaceholder("Event title").PressSequentiallyAsync(title);
+        await Page.GetByPlaceholder("Event description").FillAsync("Manual planning without external services");
+        var suggest = Page.Locator("[data-test='suggest-dates-btn'] button");
+        await Assertions.Expect(suggest).ToBeEnabledAsync();
+        await suggest.ClickAsync();
+        await Assertions.Expect(Page.GetByText("AI unavailable.", new() { Exact = false })).ToBeVisibleAsync();
+        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "manual-dates.png"), FullPage = true });
+
+        await Page.Locator("[data-test='publish-event-btn'] button").ClickAsync();
+        await WaitForClientSideNavigationAsync(
+            "/events$", Page.Locator("[data-test='events-page']"), PerformanceBudgets.FormSubmitMs);
+        var row = Page.Locator("[data-test='event-row']").Filter(new() { HasText = title });
+        await row.Locator("[data-test='view-event-btn'] button").ClickAsync();
+        await WaitForClientSideNavigationAsync(
+            "/events/[0-9a-fA-F-]{36}$", Page.Locator("[data-test='schedule-editor']"), PerformanceBudgets.NavigationMs);
+        var draft = Page.Locator("[data-test='ai-draft-btn'] button");
+        await draft.ClickAsync();
+        await Assertions.Expect(Page.Locator("[data-test='planner-status']")).ToContainTextAsync(
+            "AI unavailable. Enable and configure a planner integration");
+        await Assertions.Expect(draft).ToBeEnabledAsync();
+        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "planner-unavailable.png"), FullPage = true });
+    }
+
     /// <summary>
     /// Verifies the "Plan New Event" button on the Home dashboard navigates
     /// to the dedicated /events/plan page within the navigation budget.
@@ -106,11 +139,12 @@ public class EventFlowTests : BethuyaE2ETest
     {
         // Create event and generate planner draft
         await GotoWithBudgetAsync("/events/plan");
+        await PreparePlanFormAsync();
         var submitBtn = Page.Locator("[data-test='publish-event-btn'] button");
         await Assertions.Expect(submitBtn).ToBeEnabledAsync(new() { Timeout = PerformanceBudgets.InteractiveReadyMs });
 
         var uniqueTitle = $"E2E Insights {Guid.NewGuid().ToString("N")[..8]}";
-        await Page.GetByPlaceholder("Event title").FillAsync(uniqueTitle);
+        await Page.GetByPlaceholder("Event title").PressSequentiallyAsync(uniqueTitle);
         await Page.GetByPlaceholder("Event description").FillAsync("Planner reasoning E2E coverage");
         await submitBtn.ClickAsync();
         await WaitForClientSideNavigationAsync(
@@ -137,12 +171,28 @@ public class EventFlowTests : BethuyaE2ETest
         var markdownEditor = Page.Locator("[data-test='planner-markdown-editor'] textarea");
         await Assertions.Expect(markdownEditor).ToBeVisibleAsync(new() { Timeout = PerformanceBudgets.FormSubmitMs });
         await Assertions.Expect(Page.GetByText("Planner Insights")).ToBeVisibleAsync();
-        await Assertions.Expect(Page.GetByText("Constraints")).ToBeVisibleAsync();
-        await Assertions.Expect(Page.GetByText("Rationale")).ToBeVisibleAsync();
-        await Assertions.Expect(Page.GetByText("Risks & Mitigations")).ToBeVisibleAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Constraints", Level = 3, Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Rationale", Level = 3, Exact = true })).ToBeVisibleAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "Risks & Mitigations", Level = 3, Exact = true })).ToBeVisibleAsync();
 
         // Raw schema tabs/viewers are intentionally removed from the UI.
         await Assertions.Expect(Page.Locator("[data-test='planner-json-viewer']")).ToHaveCountAsync(0);
         await Assertions.Expect(Page.Locator("[data-test='planner-tab-schema']")).ToHaveCountAsync(0);
+    }
+
+    private async Task PreparePlanFormAsync()
+    {
+        await Page.WaitForFunctionAsync("""
+            () => {
+                const input = document.querySelector("[data-test='plan-event-page'] input[placeholder='Event title']");
+                return input && Array.from(input.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+            }
+            """);
+        var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
+        if (await personaToggle.IsVisibleAsync()
+            && (await personaToggle.InnerTextAsync()).Contains("Hide dev personas", StringComparison.Ordinal))
+        {
+            await personaToggle.ClickAsync();
+        }
     }
 }

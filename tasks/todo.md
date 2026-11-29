@@ -23,6 +23,21 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-29] Address optional cloud integration review
+- **Status:** done
+- **Agent/Owner:** Copilot
+- **Description:** Correct planner resilience and curation unavailable responses, Cloudinary opt-in guidance, and incompatible E2E planner configurations.
+- **Acceptance:** Focused endpoint and planner tests pass; both cloud-off and sample-enabled browser scenarios remain covered in separate runs.
+- **Completion Evidence:** All 655 Release TUnit tests and 37 optional-resource graph cases pass. Fresh isolated Aspire Playwright runs passed the cloud-off and sample-planner scenarios and all six backend-dependent community acceptance/graph tests. Azure OpenAI request-path regressions exercise both resource-root and preconfigured API-base endpoints.
+- **Additional review:** Verify bundled planner endpoint precedence, Azure OpenAI request paths, intentional AI-unavailable retry and circuit-breaker handling, missing Copilot CLI behavior, and sample E2E backend discovery.
+
+## [2026-11-29] Make cloud resources optional for local development
+- **Status:** done
+- **Agent/Owner:** Neo (AppHost), Tank (runtime)
+- **Description:** Default local cloud integrations to disabled with individual opt-ins; preserve publish behavior, keep optional AI out of core startup waits, and report unavailable AI without blocking manual event operations.
+- **Acceptance:** TUnit graph/routing/endpoint regressions, affected builds, isolated Aspire backend/web readiness without Azure, and targeted web evidence. Deterministic planner samples remain explicitly opt-in.
+- **Completion Evidence:** Neo's AppHost build has zero warnings/errors and 36 graph tests pass, including publish composition and residual-credential suppression. Tank's affected-project build has zero warnings/errors; all 643 TUnit tests pass. Final isolated cloud-off Aspire graph has no Foundry/planner resources; migration completes and backend/web/PostgreSQL/Keycloak/Scalar become healthy. Targeted Playwright for .NET creates a manual event and verifies actionable date/planner unavailable messages; screenshots are preserved in session artifacts. Explicit local sample returns a labelled five-block hybrid agenda; a standalone non-sample planner returns 503 without fabricated agenda fields. Review findings were resolved. No commit, Azure deployment, or changes to the other checkout's running instance.
+
 ## [2026-11-22] Protect event mutation endpoints
 - **Status:** done
 - **Agent/Owner:** Tank

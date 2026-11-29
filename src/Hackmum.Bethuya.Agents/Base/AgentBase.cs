@@ -25,7 +25,26 @@ public abstract partial class AgentBase<TRequest, TResponse>(
         var client = router.GetChatClient(sensitivity);
         var prompt = BuildPrompt(request);
 
-        var response = await client.GetResponseAsync(prompt, cancellationToken: ct);
+        ChatResponse response;
+        try
+        {
+            response = await client.GetResponseAsync(prompt, cancellationToken: ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AIProviderUnavailableException(
+                "The configured AI provider could not be reached. Check that the selected local service is running or that the enabled cloud service is available.", ex);
+        }
+        catch (System.ClientModel.ClientResultException ex) when (ex.Status is 408 or 429 or 502 or 503 or 504)
+        {
+            throw new AIProviderUnavailableException(
+                "The configured AI provider is temporarily unavailable. Retry later or check the selected provider.", ex);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new AIProviderUnavailableException(
+                "The configured AI provider timed out. Check the selected provider and retry.", ex);
+        }
 
         var providerName = router.GetProviderName(sensitivity);
         LogDraftComplete(logger, Name, providerName);

@@ -126,7 +126,7 @@ public static class CurationEndpoints
                 insights,
                 ct);
             return Results.Ok(dashboard);
-        });
+        }).AddEndpointFilter<AIAvailabilityFilter>();
 
         group.MapPost("/{eventId:guid}/registrants/{registrationId:guid}/decision", async (
             Guid eventId,

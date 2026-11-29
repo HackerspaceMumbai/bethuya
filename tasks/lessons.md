@@ -16,6 +16,34 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-29] Verify isolated container prerequisites
+- **What happened:** A later isolated Aspire run could not pull PostgreSQL or the container-network image because registry connections from the container runtime were refused. An earlier parallel Release build also failed during Copilot CLI extraction, then passed on retry.
+- **Prevention:** Check the active container runtime and registry connectivity before relying on a fresh browser run; retry transient build failures without changing shared tooling.
+
+## [2026-11-29] Avoid concurrent Aspire and test builds
+- **What happened:** Starting Aspire while the test suite was running caused its coordinated MSBuild child processes to exit prematurely.
+- **Prevention:** Finish build and test commands before starting or restarting an isolated AppHost.
+
+## [2026-11-29] Optional AI failures must not poison shared clients
+- **What happened:** Intentional AI-unavailable responses could open a shared circuit breaker, and the backend retried the bundled planner's permanent 503. Retained backend settings could also redirect the bundled planner.
+- **Fix:** Exclude marked responses from both retry and breaker predicates, explicitly select the bundled service URL, and test that ordinary 503 responses still retry.
+- **Prevention:** Exercise inherited and explicitly registered resilience pipelines together, and test stale consumer settings independently from AppHost configuration.
+
+## [2026-11-29] Separate cloud-off and sample-planner E2E runs
+- **What happened:** The cloud-off E2E scenario requires a disabled planner, while the planner-insights scenario requires a working planner. The insights test also raced Blazor hydration and matched multiple constraint labels.
+- **Fix:** Run both categories against separate service configurations, reuse the hydrated form setup, and select the specific insight headings.
+- **Prevention:** Verify both modes when adding tests with incompatible service settings, and inspect test discovery counts for each filter.
+
+## [2026-11-29] Optional integrations need authoritative disabled configuration
+- **What happened:** Skipping optional credential injection still allowed backend/web user secrets to enable Cloudinary or social connections. The hosted planner also produced deterministic agendas under a Foundry label.
+- **Fix:** Disabled integrations explicitly clear runtime credentials. Deterministic output requires the separate development sample opt-in; non-sample mode reports unimplemented inference as 503. Graph regressions cover residual credentials.
+- **Prevention:** Test both resource composition and runtime availability. Provisioned model references are not proof that the adapter actually invokes inference.
+
+## [2026-11-29] Validate cloud-off failures through actual web clients
+- **What happened:** Inherited resilience retried intentional AI-unavailable responses for several seconds even when the typed client disabled unsafe-method retries. A proposed handler-removal API was experimental under this package version.
+- **Fix:** Mark typed AI-unavailable responses and post-configure existing retry predicates to leave these responses unhandled. Use stable APIs without warning suppressions; the browser flow verifies prompt actionable feedback and unchanged manual operations.
+- **Prevention:** Read backend and web logs together. Wait for Blazor hydration before typing in E2E, collapse the dev-persona overlay before mouse interactions, and use Blueprint value callbacks in bUnit. Check actual selected-test counts rather than assuming pipe-separated TUnit patterns select multiple classes. Use isolated build outputs/single-node builds when running resources lock DLLs; disable stale build-worker reuse for restart verification rather than killing shared processes.
+
 ## [2026-11-22] Archive retry provenance after a retired merged branch
 - **What happened:** A retained-merged guard based only on branch existence also rejected a newly created branch when its subsequent PR creation failed.
 - **Fix:** Record the confirmed preview and exact whole-tree SHA on generated commits; only that matching candidate can retry after older merged history.

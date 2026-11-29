@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Hackmum.Bethuya.Agents.Base;
 using Hackmum.Bethuya.Agents.Contracts;
+using Hackmum.Bethuya.AI.Routing;
 using Hackmum.Bethuya.Backend.Endpoints;
 using Hackmum.Bethuya.Backend.Services;
 using Hackmum.Bethuya.Core.Models;
@@ -59,9 +61,23 @@ public sealed class CurationEndpointAuthorizationTests
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
     }
 
+    [Test]
+    public async Task CurationProposal_UnavailableAgent_ReturnsServiceUnavailable()
+    {
+        await using var app = await CreateAppAsync(BethuyaRoleNames.Organizer, curatorUnavailable: true);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Test");
+
+        var response = await client.PostAsJsonAsync($"/api/curation/{TestEventId}/proposal", new { });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+        await Assert.That(await response.Content.ReadAsStringAsync()).Contains("AI unavailable");
+        await Assert.That(response.Headers.GetValues("X-Bethuya-AI-Unavailable").Single()).IsEqualTo("true");
+    }
+
     private static readonly Guid TestEventId = Guid.Parse("01985f65-71aa-7e2b-9581-b3e8b0548b10");
 
-    private static async Task<WebApplication> CreateAppAsync(string role)
+    private static async Task<WebApplication> CreateAppAsync(string role, bool curatorUnavailable = false)
     {
         var eventRepository = Substitute.For<IEventRepository>();
         eventRepository.GetByIdAsync(TestEventId, Arg.Any<CancellationToken>())
@@ -90,6 +106,11 @@ public sealed class CurationEndpointAuthorizationTests
                 Arg.Any<CancellationToken>())
             .Returns(new Dictionary<string, AttendeePublicSummary>(StringComparer.OrdinalIgnoreCase));
         var curatorAgent = Substitute.For<IAgent<CuratorRequest, CuratorResponse>>();
+        if (curatorUnavailable)
+        {
+            curatorAgent.DraftAsync(Arg.Any<CuratorRequest>(), Arg.Any<CancellationToken>())
+                .Returns(Task.FromException<CuratorResponse>(new AIProviderUnavailableException("Configure Foundry Local.")));
+        }
         var decisionRepository = Substitute.For<IDecisionRepository>();
 
         var builder = WebApplication.CreateBuilder();

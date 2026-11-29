@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddBethuyaKeyVaultConfiguration();
 
+builder.Services.ExcludeAIUnavailableFromResilience();
 
 if (!builder.Environment.IsDevelopment())
 {
@@ -188,7 +189,7 @@ ConfigureBackendAuth(builder.Services
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
     })
     .ConfigureHttpClient(c => c.BaseAddress = backendBaseAddress))
-    .AddStandardResilienceHandler();
+    .AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
 
 // Refit typed client for Backend Profile API (Aspire service discovery)
 ConfigureBackendAuth(builder.Services

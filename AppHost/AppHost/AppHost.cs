@@ -9,8 +9,25 @@ using Aspire.Hosting.Foundry;
 using Scalar.Aspire;
 
 var builder = DistributedApplication.CreateBuilder(args);
-var acaEnv = builder.AddAzureContainerAppEnvironment("bethuya-env");
+var foundryEnabled = builder.EnableExternalService("Foundry");
+var cloudinaryEnabled = builder.EnableExternalService("Cloudinary");
+var githubOAuthEnabled = builder.EnableExternalService("GitHubOAuth");
+var linkedInOAuthEnabled = builder.EnableExternalService("LinkedInOAuth");
+var azureOpenAiEnabled = builder.EnableExternalService("AzureOpenAI");
+var openAiEnabled = builder.EnableExternalService("OpenAI");
+var copilotSdkEnabled = builder.EnableExternalService("CopilotSdk");
+var plannerSampleEnabled = builder.EnablePlannerDevelopmentSample(foundryEnabled);
+var externalPlannerEnabled = builder.ResolveBoolean("PlannerInvoker:Enabled");
+var externalPlannerBaseUrl = builder.Configuration["PlannerInvoker:BaseUrl"];
+if (externalPlannerEnabled && !foundryEnabled && !plannerSampleEnabled
+    && string.IsNullOrWhiteSpace(externalPlannerBaseUrl))
+{
+    throw new InvalidOperationException("PlannerInvoker:Enabled requires PlannerInvoker:BaseUrl when no hosted planner is selected.");
+}
 
+var acaEnv = builder.EnableCloudInfrastructure()
+    ? builder.AddAzureContainerAppEnvironment("bethuya-env")
+    : null;
 
 var enableOnboardingFlowInDevelopment = string.Equals(
     Environment.GetEnvironmentVariable("ONBOARDING_ENABLE_FLOW_IN_DEVELOPMENT")
@@ -33,13 +50,13 @@ var enableOnboardingFlowInDevelopment = string.Equals(
 var sql = builder.ConfigureDatabase(acaEnv);
 
 
-var cloudinaryCloudName = builder.AddParameter("cloudinary-cloud-name");
-var cloudinaryApiKey = builder.AddParameter("cloudinary-api-key", secret: true);
-var cloudinaryApiSecret = builder.AddParameter("cloudinary-api-secret", secret: true);
-var socialGithubClientId = builder.AddParameter("oauth-github-clientid", secret: true);
-var socialGithubClientSecret = builder.AddParameter("oauth-github-clientsecret", secret: true);
-var socialLinkedInClientId = builder.AddParameter("oauth-linkedin-clientid", secret: true);
-var socialLinkedInClientSecret = builder.AddParameter("oauth-linkedin-clientsecret", secret: true);
+var cloudinaryCloudName = cloudinaryEnabled ? builder.AddParameter("cloudinary-cloud-name") : null;
+var cloudinaryApiKey = cloudinaryEnabled ? builder.AddParameter("cloudinary-api-key", secret: true) : null;
+var cloudinaryApiSecret = cloudinaryEnabled ? builder.AddParameter("cloudinary-api-secret", secret: true) : null;
+var socialGithubClientId = githubOAuthEnabled ? builder.AddParameter("oauth-github-clientid", secret: true) : null;
+var socialGithubClientSecret = githubOAuthEnabled ? builder.AddParameter("oauth-github-clientsecret", secret: true) : null;
+var socialLinkedInClientId = linkedInOAuthEnabled ? builder.AddParameter("oauth-linkedin-clientid", secret: true) : null;
+var socialLinkedInClientSecret = linkedInOAuthEnabled ? builder.AddParameter("oauth-linkedin-clientsecret", secret: true) : null;
 
 
 // Key Vault - provisioned in Azure only; no local emulator exists.
@@ -51,13 +68,13 @@ if (keyVault is not null)
     // PRODUCTION: Seed AppHost parameters into canonical Key Vault secret names.
     // Use AddBridgedSecret to avoid resource-name collisions between ParameterResource
     // and AzureKeyVaultSecretResource while preserving canonical `--` secret names.
-    keyVault.AddBridgedSecret("Cloudinary--CloudName", cloudinaryCloudName);
-    keyVault.AddBridgedSecret("Cloudinary--ApiKey", cloudinaryApiKey);
-    keyVault.AddBridgedSecret("Cloudinary--ApiSecret", cloudinaryApiSecret);
-    keyVault.AddBridgedSecret("SocialConnections--GitHub--ClientId", socialGithubClientId);
-    keyVault.AddBridgedSecret("SocialConnections--GitHub--ClientSecret", socialGithubClientSecret);
-    keyVault.AddBridgedSecret("SocialConnections--LinkedIn--ClientId", socialLinkedInClientId);
-    keyVault.AddBridgedSecret("SocialConnections--LinkedIn--ClientSecret", socialLinkedInClientSecret);
+    keyVault.AddBridgedSecret("Cloudinary--CloudName", cloudinaryCloudName!);
+    keyVault.AddBridgedSecret("Cloudinary--ApiKey", cloudinaryApiKey!);
+    keyVault.AddBridgedSecret("Cloudinary--ApiSecret", cloudinaryApiSecret!);
+    keyVault.AddBridgedSecret("SocialConnections--GitHub--ClientId", socialGithubClientId!);
+    keyVault.AddBridgedSecret("SocialConnections--GitHub--ClientSecret", socialGithubClientSecret!);
+    keyVault.AddBridgedSecret("SocialConnections--LinkedIn--ClientId", socialLinkedInClientId!);
+    keyVault.AddBridgedSecret("SocialConnections--LinkedIn--ClientSecret", socialLinkedInClientSecret!);
 }
 
 
@@ -76,10 +93,10 @@ if (builder.IsLocalDevelopment())
 
 IResourceBuilder<DotnetProjectResource>? plannerHosted = null;
 
-var foundry = builder.AddFoundry("bethuya-foundry");
-
+if (foundryEnabled)
+{
+    var foundry = builder.AddFoundry("bethuya-foundry");
 #pragma warning disable ASPIRECOMPUTE003
-
     var foundryProject = foundry.AddProject("bethuyaProject");
 #pragma warning restore
 
@@ -96,8 +113,26 @@ var foundry = builder.AddFoundry("bethuya-foundry");
         .WithReference(foundryProject)
         .WithReference(plannerChatModel)
         .WaitFor(plannerChatModel)
-        .AsHostedAgent(foundryProject);
+        .WithEnvironment("Planner__EnableDevelopmentSample", "false");
 
+    if (builder.ExecutionContext.IsPublishMode)
+    {
+        plannerHosted.AsHostedAgent(foundryProject);
+    }
+    else
+    {
+        plannerHosted.WithHttpEndpoint(targetPort: 8088);
+    }
+}
+else if (plannerSampleEnabled)
+{
+    plannerHosted = builder.AddDotnetProject(
+        "planner-hosted",
+        Path.Combine("..", "..", "src", "Hackmum.Bethuya.Agents.Planner.Hosted", "Hackmum.Bethuya.Agents.Planner.Hosted.csproj"),
+        options => options.ExcludeLaunchProfile = true)
+        .WithHttpEndpoint(targetPort: 8088)
+        .WithEnvironment("Planner__EnableDevelopmentSample", "true");
+}
 
 // Migration service - runs EF Core migrations then exits.
 // Deployed as a Container App Job (not a long-running Container App) so ACA doesn't restart it.
@@ -108,10 +143,12 @@ var foundry = builder.AddFoundry("bethuya-foundry");
             "migration-service",
             Path.Combine("..", "..", "src", "Bethuya.MigrationService", "Bethuya.MigrationService.csproj"))
          .WithReference(sql)
-         .WaitFor(sql)
-         .PublishAsAzureContainerAppJob()
-         .WithComputeEnvironment(acaEnv);
+         .WaitFor(sql);
 
+if (acaEnv is not null)
+{
+    migrationService.PublishAsAzureContainerAppJob().WithComputeEnvironment(acaEnv);
+}
 
 
 var shouldBypassOnboardingInCurrentEnvironment =
@@ -135,33 +172,55 @@ var backend = builder.AddDotnetProject(
     .WaitForCompletion(migrationService)
     .WithEnvironment("Onboarding__BypassMandatoryProfile", onboardingBypassMandatoryProfile)
     .WithHttpHealthCheck("/health")
+    .ConfigureOptionalAiProviders(builder, foundryEnabled, azureOpenAiEnabled, openAiEnabled, copilotSdkEnabled)
+    .WithEnvironment("PlannerInvoker__Enabled",
+        foundryEnabled || plannerSampleEnabled || externalPlannerEnabled ? "true" : "false")
+    .WithEnvironment("PlannerInvoker__DevelopmentSample", plannerSampleEnabled ? "true" : "false");
 //  .WithEnvironment("ASPNETCORE_URLS", "http://0.0.0.0:8080")
-    .PublishAsAzureContainerApp((infra, app) =>
+
+if (acaEnv is not null)
+{
+    backend.PublishAsAzureContainerApp((infra, app) =>
     {
         app.Template.Scale.MinReplicas = 1;
         app.Template.Scale.MaxReplicas = 5;
     })
     .WithComputeEnvironment(acaEnv);
-
-
+}
 
 if (plannerHosted is not null)
 {
     backend
         .WithReference(plannerHosted)
-        .WaitFor(plannerHosted);
+        .WithEnvironment("PlannerInvoker__BaseUrl", "https+http://planner-hosted");
 }
 
+if (externalPlannerEnabled && !string.IsNullOrWhiteSpace(externalPlannerBaseUrl))
+{
+    backend.WithEnvironment("PlannerInvoker__BaseUrl", externalPlannerBaseUrl);
+}
 
 var backendHttpEndpoint = backend.GetEndpoint("http");
 
 if (builder.IsLocalDevelopment())
 {
-    backend
-        .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
-        .WithEnvironment("Cloudinary__CloudName", cloudinaryCloudName)
-        .WithEnvironment("Cloudinary__ApiKey", cloudinaryApiKey)
-        .WithEnvironment("Cloudinary__ApiSecret", cloudinaryApiSecret);
+    backend.WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development");
+    if (cloudinaryEnabled)
+    {
+        backend
+            .WithEnvironment("Cloudinary__CloudName", cloudinaryCloudName!)
+            .WithEnvironment("Cloudinary__ApiKey", cloudinaryApiKey!)
+            .WithEnvironment("Cloudinary__ApiSecret", cloudinaryApiSecret!);
+    }
+    else
+    {
+        // Empty environment overrides prevent disabled integrations from reusing backend secrets.
+        backend
+            .WithEnvironment("Cloudinary__CloudName", string.Empty)
+            .WithEnvironment("Cloudinary__ApiKey", string.Empty)
+            .WithEnvironment("Cloudinary__ApiSecret", string.Empty);
+    }
+
     backend.ConfigureSeedCommands(backendHttpEndpoint);
 }
 
@@ -197,13 +256,17 @@ var web = builder.AddDotnetProject(
     .WithEnvironment("ASPNETCORE_FORWARDEDHEADERS_ENABLED", "true")
     .WithEnvironment("Onboarding__BypassSocialConnections", onboardingBypassSocialConnections)
     .WithEnvironment("Onboarding__BypassMandatoryProfile", onboardingBypassMandatoryProfile)
-    .WithEnvironment("ASPNETCORE_ALLOWEDHOSTS", "*")
-    .WithComputeEnvironment(acaEnv)
-    .PublishAsAzureContainerApp((infra, app) =>
+    .WithEnvironment("ASPNETCORE_ALLOWEDHOSTS", "*");
+
+if (acaEnv is not null)
+{
+    web.WithComputeEnvironment(acaEnv)
+        .PublishAsAzureContainerApp((infra, app) =>
     {
         app.Template.Scale.MinReplicas = 1;
         app.Template.Scale.MaxReplicas = 5;
     });
+}
 
 if (builder.IsLocalDevelopment())
 {
@@ -213,11 +276,29 @@ if (builder.IsLocalDevelopment())
         .WithHttpsEndpoint(name: "https", port: 7112)
         .WithHttpHealthCheck("/health")
         .WithEnvironment("ASPNETCORE_ENVIRONMENT", "Development")
-        .WithEnvironment("ASPNETCORE_STATICWEBASSETS", webStaticAssetsManifest)
-        .WithEnvironment("SocialConnections__GitHub__ClientId", socialGithubClientId)
-        .WithEnvironment("SocialConnections__GitHub__ClientSecret", socialGithubClientSecret)
-        .WithEnvironment("SocialConnections__LinkedIn__ClientId", socialLinkedInClientId)
-        .WithEnvironment("SocialConnections__LinkedIn__ClientSecret", socialLinkedInClientSecret);
+        .WithEnvironment("ASPNETCORE_STATICWEBASSETS", webStaticAssetsManifest);
+    if (githubOAuthEnabled)
+    {
+        web.WithEnvironment("SocialConnections__GitHub__ClientId", socialGithubClientId!)
+            .WithEnvironment("SocialConnections__GitHub__ClientSecret", socialGithubClientSecret!);
+    }
+    else
+    {
+        // Empty environment overrides prevent disabled OAuth from reusing web secrets.
+        web.WithEnvironment("SocialConnections__GitHub__ClientId", string.Empty)
+            .WithEnvironment("SocialConnections__GitHub__ClientSecret", string.Empty);
+    }
+
+    if (linkedInOAuthEnabled)
+    {
+        web.WithEnvironment("SocialConnections__LinkedIn__ClientId", socialLinkedInClientId!)
+            .WithEnvironment("SocialConnections__LinkedIn__ClientSecret", socialLinkedInClientSecret!);
+    }
+    else
+    {
+        web.WithEnvironment("SocialConnections__LinkedIn__ClientId", string.Empty)
+            .WithEnvironment("SocialConnections__LinkedIn__ClientSecret", string.Empty);
+    }
 }
 else
 {

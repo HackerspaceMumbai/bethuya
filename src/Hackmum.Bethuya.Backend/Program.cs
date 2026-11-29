@@ -27,6 +27,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddDataProtection();
 
 builder.AddServiceDefaults();
+builder.Services.ExcludeAIUnavailableFromResilience();
 builder.AddBethuyaApiAuthentication();
 builder.AddBethuyaAuthorization();
 builder.AddBethuyaInfrastructure();
@@ -46,7 +47,14 @@ builder.Services
         client.BaseAddress = new Uri(options.BaseUrl);
     })
     .AddStandardResilienceHandler();
-builder.Services.AddScoped<IAgentInvoker, FoundryResponsesInvoker>();
+if (builder.Configuration.GetValue<bool>("PlannerInvoker:Enabled"))
+{
+    builder.Services.AddScoped<IAgentInvoker, FoundryResponsesInvoker>();
+}
+else
+{
+    builder.Services.AddScoped<IAgentInvoker, UnavailablePlannerInvoker>();
+}
 builder.Services.AddScoped<InclusionSignalsNormalizer>();
 builder.Services.AddScoped<CurationFairnessService>();
 builder.Services.AddScoped<CurationSampleSeeder>();
