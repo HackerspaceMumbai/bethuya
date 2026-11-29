@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using GitHub.Copilot;
+using Hackmum.Bethuya.AI.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -10,6 +11,9 @@ namespace Hackmum.Bethuya.AI.CopilotSdk;
 public sealed class CopilotSdkOptions
 {
     public const string SectionName = "CopilotSdk";
+
+    /// <summary>Explicitly enables the external Copilot SDK integration.</summary>
+    public bool Enabled { get; set; }
 
     /// <summary>GitHub personal access token for authenticating with the Copilot CLI.</summary>
     public string? GitHubToken { get; set; }
@@ -41,6 +45,41 @@ public sealed partial class DateRecommendationService : IDateRecommendationServi
     public async Task<DateRecommendation> RecommendAsync(
         DateRecommendationContext context,
         CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!_options.Value.Enabled)
+        {
+            throw new AIProviderUnavailableException(
+                "Copilot date recommendations are disabled. Explicitly enable ExternalServices:CopilotSdk:Enabled and configure Copilot authentication, or select event dates manually.");
+        }
+
+        try
+        {
+            return await RecommendCoreAsync(context, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new AIProviderUnavailableException(
+                "Copilot could not be reached. Check the enabled integration or pick event dates manually.", ex);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            throw new AIProviderUnavailableException(
+                "Copilot could not be started. Check the Copilot CLI installation or pick event dates manually.", ex);
+        }
+        catch (IOException ex)
+        {
+            throw new AIProviderUnavailableException(
+                "The Copilot connection was interrupted. Check the enabled integration or pick event dates manually.", ex);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new AIProviderUnavailableException(
+                "Copilot date recommendations timed out. Retry later or pick event dates manually.", ex);
+        }
+    }
+
+    private async Task<DateRecommendation> RecommendCoreAsync(DateRecommendationContext context, CancellationToken ct)
     {
         var client = await GetOrCreateClientAsync(ct);
 

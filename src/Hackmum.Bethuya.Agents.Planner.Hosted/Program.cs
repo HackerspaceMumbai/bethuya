@@ -5,6 +5,7 @@ using Hackmum.Bethuya.Core.Models;
 using Hackmum.Bethuya.Core.Planning;
 
 var builder = WebApplication.CreateBuilder(args);
+var developmentSample = builder.Configuration.GetValue<bool>("Planner:EnableDevelopmentSample");
 
 var hostedAgentPort = Environment.GetEnvironmentVariable("DEFAULT_AD_PORT") ?? "8088";
 builder.WebHost.UseUrls($"http://+:{hostedAgentPort}");
@@ -12,17 +13,34 @@ builder.WebHost.UseUrls($"http://+:{hostedAgentPort}");
 builder.AddServiceDefaults();
 
 var app = builder.Build();
+var logPlannerUnavailable = LoggerMessage.Define(
+    LogLevel.Warning,
+    new EventId(1, "PlannerUnavailable"),
+    "Model-backed hosted planner inference is not implemented; deterministic samples require explicit opt-in");
 
 app.MapPost("/responses", (PlannerResponsesRequest request) =>
 {
+    if (!developmentSample)
+    {
+        logPlannerUnavailable(app.Logger, null);
+        return Results.Problem(
+            statusCode: StatusCodes.Status503ServiceUnavailable,
+            title: "AI unavailable",
+            detail: "Model-backed hosted planner inference is not implemented. Configure a real PlannerInvoker Responses endpoint, or explicitly enable Planner:EnableDevelopmentSample for deterministic development samples.");
+    }
+
     var activity = Activity.Current;
-    activity?.SetTag("gen_ai.system", "foundry");
+    activity?.SetTag("gen_ai.system", "development-sample");
     activity?.SetTag("gen_ai.request.model", request.Model ?? "planner-chat");
     activity?.SetTag("gen_ai.operation.name", "planner.schedule_draft");
     activity?.SetTag("mcp.server.identity", "planner-hosted");
     activity?.SetTag("mcp.tool.name", "planner.responses");
 
     var generated = GenerateHybridAgenda(request);
+    generated = generated with
+    {
+        MarkdownAgenda = "Development sample: deterministic agenda, not AI-generated.\n\n" + generated.MarkdownAgenda
+    };
     activity?.SetTag("bethuya.planner.block_count", generated.AgendaJson.Agenda.Blocks.Count);
     var schemaErrors = PlanningAgendaValidator.Validate(generated.AgendaJson);
     var consistencyErrors = PlanningAgendaValidator.ValidateMarkdownConsistency(generated.AgendaJson, generated.MarkdownAgenda);
@@ -50,7 +68,7 @@ app.MapPost("/responses", (PlannerResponsesRequest request) =>
         MarkdownAgenda: generated.MarkdownAgenda,
         AgendaJson: generated.AgendaJson,
         AgentName: "planner-hosted",
-        AgentVersion: "v1"));
+        AgentVersion: "development-sample"));
 });
 
 app.MapGet("/liveness", () => Results.Ok("Healthy"));

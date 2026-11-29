@@ -11,6 +11,7 @@ public static class PlanningCycleEndpoints
     {
         var group = app.MapGroup("/api/planning-cycles")
             .WithTags("PlanningCycles")
+            .AddEndpointFilter<AIAvailabilityFilter>()
             .RequireRateLimiting(RateLimitPolicies.Ai);
 
         group.MapGet("/events/{eventId:guid}/active", async (

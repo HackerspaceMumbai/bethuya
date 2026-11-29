@@ -4,6 +4,50 @@ namespace Hackmum.Bethuya.E2E.Tests;
 [TestClass]
 public class EventFlowTests : BethuyaE2ETest
 {
+    /// <summary>Verifies manual event operations and actionable AI errors with cloud integrations disabled.</summary>
+    [TestMethod]
+    [TestCategory("CloudOff")]
+    public async Task CloudOff_ShouldAllowManualEventAndReportUnavailableAI()
+    {
+        var output = Path.Combine(Environment.CurrentDirectory, "artifacts", "cloud-off");
+        Directory.CreateDirectory(output);
+        await GotoWithBudgetAsync("/events/plan");
+        await Page.WaitForFunctionAsync("""
+            () => {
+                const input = document.querySelector("[data-test='plan-event-page'] input[placeholder='Event title']");
+                return input && Array.from(input.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+            }
+            """);
+        var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
+        if (await personaToggle.IsVisibleAsync()
+            && (await personaToggle.InnerTextAsync()).Contains("Hide dev personas", StringComparison.Ordinal))
+        {
+            await personaToggle.ClickAsync();
+        }
+        var title = $"Cloud-off Meetup {Guid.CreateVersion7():N}";
+        await Page.GetByPlaceholder("Event title").PressSequentiallyAsync(title);
+        await Page.GetByPlaceholder("Event description").FillAsync("Manual planning without external services");
+        var suggest = Page.Locator("[data-test='suggest-dates-btn'] button");
+        await Assertions.Expect(suggest).ToBeEnabledAsync();
+        await suggest.ClickAsync();
+        await Assertions.Expect(Page.GetByText("AI unavailable.", new() { Exact = false })).ToBeVisibleAsync();
+        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "manual-dates.png"), FullPage = true });
+
+        await Page.Locator("[data-test='publish-event-btn'] button").ClickAsync();
+        await WaitForClientSideNavigationAsync(
+            "/events$", Page.Locator("[data-test='events-page']"), PerformanceBudgets.FormSubmitMs);
+        var row = Page.Locator("[data-test='event-row']").Filter(new() { HasText = title });
+        await row.Locator("[data-test='view-event-btn'] button").ClickAsync();
+        await WaitForClientSideNavigationAsync(
+            "/events/[0-9a-fA-F-]{36}$", Page.Locator("[data-test='schedule-editor']"), PerformanceBudgets.NavigationMs);
+        var draft = Page.Locator("[data-test='ai-draft-btn'] button");
+        await draft.ClickAsync();
+        await Assertions.Expect(Page.Locator("[data-test='planner-status']")).ToContainTextAsync(
+            "AI unavailable. Enable and configure a planner integration");
+        await Assertions.Expect(draft).ToBeEnabledAsync();
+        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "planner-unavailable.png"), FullPage = true });
+    }
+
     /// <summary>
     /// Verifies the "Plan New Event" button on the Home dashboard navigates
     /// to the dedicated /events/plan page within the navigation budget.

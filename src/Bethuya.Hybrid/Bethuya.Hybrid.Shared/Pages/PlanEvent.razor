@@ -769,6 +769,11 @@
 
             _suggestReasoning = response.Reasoning;
         }
+        catch (Refit.ApiException apiEx) when (apiEx.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Logger.LogWarning(apiEx, "Optional AI date recommendations unavailable");
+            _suggestError = "AI unavailable. Date recommendations are disabled or the configured provider is unreachable. Enable the Copilot integration to use recommendations, or pick dates manually.";
+        }
         catch (Refit.ApiException apiEx)
         {
             Logger.LogError(apiEx, "API error recommending dates");

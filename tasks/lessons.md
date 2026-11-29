@@ -16,6 +16,16 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-29] Optional integrations need authoritative disabled configuration
+- **What happened:** Skipping optional credential injection still allowed backend/web user secrets to enable Cloudinary or social connections. The hosted planner also produced deterministic agendas under a Foundry label.
+- **Fix:** Disabled integrations explicitly clear runtime credentials. Deterministic output requires the separate development sample opt-in; non-sample mode reports unimplemented inference as 503. Graph regressions cover residual credentials.
+- **Prevention:** Test both resource composition and runtime availability. Provisioned model references are not proof that the adapter actually invokes inference.
+
+## [2026-11-29] Validate cloud-off failures through actual web clients
+- **What happened:** Inherited resilience retried intentional AI-unavailable responses for several seconds even when the typed client disabled unsafe-method retries. A proposed handler-removal API was experimental under this package version.
+- **Fix:** Mark typed AI-unavailable responses and post-configure existing retry predicates to leave these responses unhandled. Use stable APIs without warning suppressions; the browser flow verifies prompt actionable feedback and unchanged manual operations.
+- **Prevention:** Read backend and web logs together. Wait for Blazor hydration before typing in E2E, collapse the dev-persona overlay before mouse interactions, and use Blueprint value callbacks in bUnit. Check actual selected-test counts rather than assuming pipe-separated TUnit patterns select multiple classes. Use isolated build outputs/single-node builds when running resources lock DLLs; disable stale build-worker reuse for restart verification rather than killing shared processes.
+
 ## [2026-11-22] Archive retry provenance after a retired merged branch
 - **What happened:** A retained-merged guard based only on branch existence also rejected a newly created branch when its subsequent PR creation failed.
 - **Fix:** Record the confirmed preview and exact whole-tree SHA on generated commits; only that matching candidate can retry after older merged history.

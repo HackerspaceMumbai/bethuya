@@ -118,4 +118,33 @@ public class PlanEventRenderTests
         ctx.Services.AddSingleton(Substitute.For<IEventApi>());
         ctx.Services.AddSingleton(Substitute.For<IImageUploadApi>());
     }
+
+    [Test]
+    public async Task SuggestDates_Unavailable_PreservesManualForm()
+    {
+        await using var ctx = new BunitCtx();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        var eventApi = Substitute.For<IEventApi>();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://example.invalid/api/agents/recommend-dates");
+        using var response = new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Content = new StringContent("""{"title":"AI unavailable","detail":"Configure Copilot."}""")
+        };
+        var error = await Refit.ApiException.Create(request, HttpMethod.Post, response, new Refit.RefitSettings());
+        eventApi.RecommendDatesAsync(Arg.Any<RecommendDatesRequest>())
+            .Returns(Task.FromException<RecommendDatesResponse>(error));
+        ctx.Services.AddSingleton(eventApi);
+        ctx.Services.AddSingleton(Substitute.For<IImageUploadApi>());
+        ctx.Services.AddBlazorBlueprintComponents();
+        ctx.AddAuthorization();
+        var cut = ctx.Render<PlanEvent>();
+
+        await cut.InvokeAsync(() => cut.FindComponent<BbFormFieldInput<string>>()
+            .Instance.ValueChanged.InvokeAsync("Offline meetup"));
+        await cut.Find("[data-test='suggest-dates-btn'] button").ClickAsync(new());
+
+        await Assert.That(cut.Markup).Contains("AI unavailable");
+        await Assert.That(cut.Markup).Contains("pick dates manually");
+        await Assert.That(cut.Find("[data-test='publish-event-btn'] button").HasAttribute("disabled")).IsFalse();
+    }
 }

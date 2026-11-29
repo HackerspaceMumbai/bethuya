@@ -4,6 +4,8 @@ using Hackmum.Bethuya.Backend.Agents;
 using Hackmum.Bethuya.Backend.Contracts;
 using Hackmum.Bethuya.Backend.Endpoints;
 using Hackmum.Bethuya.Backend.Services;
+using Hackmum.Bethuya.AI.Routing;
+using Hackmum.Bethuya.Core.Models;
 using Hackmum.Bethuya.Core.Planning;
 using Hackmum.Bethuya.Infrastructure.Data;
 using Microsoft.AspNetCore.Builder;
@@ -25,9 +27,10 @@ public sealed class PlanningCycleEndpointValidationTests
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        var databaseName = $"planning-cycle-endpoint-tests-{Guid.NewGuid():N}";
         builder.Services.AddDbContext<BethuyaDbContext>(options =>
             options
-                .UseInMemoryDatabase($"planning-cycle-endpoint-tests-{Guid.NewGuid():N}")
+                .UseInMemoryDatabase(databaseName)
                 .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)));
         builder.Services.AddScoped<PlanningCycleService>();
         builder.Services.AddSingleton<IAgentInvoker, FakeAgentInvoker>();
@@ -71,6 +74,36 @@ public sealed class PlanningCycleEndpointValidationTests
         await Assert.That(await response.Content.ReadAsStringAsync()).Contains("workItemId must be 100 characters or fewer.");
     }
 
+    [Test]
+    public async Task Draft_DisabledPlanner_Returns503WithoutPersistingDraft()
+    {
+        using var scope = _app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<BethuyaDbContext>();
+        var evt = new Event
+        {
+            Title = "Offline planning",
+            Description = "Manual event",
+            Capacity = 20,
+            StartDate = DateTimeOffset.UtcNow,
+            EndDate = DateTimeOffset.UtcNow.AddHours(2),
+            CreatedBy = "tester"
+        };
+        db.Events.Add(evt);
+        await db.SaveChangesAsync();
+        var service = scope.ServiceProvider.GetRequiredService<PlanningCycleService>();
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+
+        var response = await _client.PostAsJsonAsync(
+            $"/api/planning-cycles/{cycle.CycleId}/draft",
+            new GeneratePlannerDraftRequest("offline-work"));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+        await Assert.That(await response.Content.ReadAsStringAsync()).Contains("AI unavailable");
+        await Assert.That(await db.PlannerDrafts.CountAsync()).IsEqualTo(0);
+        await Assert.That(await db.PlannerInvocationAudits.CountAsync()).IsEqualTo(0);
+        await Assert.That((await service.GetActiveCycleAsync(evt.Id))!.CycleId).IsEqualTo(cycle.CycleId);
+    }
+
     private sealed class FakeAgentInvoker : IAgentInvoker
     {
         public Task<PlannerInvocationResult> InvokePlannerAsync(
@@ -81,7 +114,7 @@ public sealed class PlanningCycleEndpointValidationTests
             string? correlationId,
             CancellationToken ct = default)
         {
-            throw new NotSupportedException("Planner invocation is not used by start-cycle endpoint tests.");
+            throw new AIProviderUnavailableException("Configure an enabled planner integration.");
         }
     }
 }

@@ -1,8 +1,10 @@
 @page "/events/{EventId:guid}"
 @page "/events/{Slug}"
 @using Bethuya.Hybrid.Shared.Services
+@using Microsoft.Extensions.Logging
 @inject IEventApi EventApi
 @inject IPlanningCycleApi PlanningCycleApi
+@inject Microsoft.Extensions.Logging.ILogger<EventDetail> Logger
 
 <PageTitle>Event Details - Bethuya</PageTitle>
 
@@ -227,9 +229,11 @@
 
             @if (!string.IsNullOrWhiteSpace(statusMessage))
             {
-                <BbCard Class="p-3 border border-border bg-card">
-                    <p class="text-sm">@statusMessage</p>
-                </BbCard>
+                <div data-test="planner-status" role="status">
+                    <BbCard Class="p-3 border border-border bg-card">
+                        <p class="text-sm">@statusMessage</p>
+                    </BbCard>
+                </div>
             }
         </aside>
 
@@ -1362,6 +1366,12 @@
             ApplyDraftToUi(_activeCycle.ActiveDraft, previousSnapshots);
             agendaStatus = ScheduleStatus.ProposedByAgent;
             await TypePlannerMessageAsync("Returned agenda blocks, constraints, rationale, and risks. Review and approve to publish.");
+        }
+        catch (Refit.ApiException apiEx) when (apiEx.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable)
+        {
+            Logger.LogWarning(apiEx, "Optional hosted planner unavailable");
+            statusMessage = "AI unavailable. Enable and configure a planner integration to generate drafts. Manual event operations remain available.";
+            await TypePlannerMessageAsync(statusMessage);
         }
         catch (Refit.ApiException apiEx)
         {

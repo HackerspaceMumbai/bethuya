@@ -15,6 +15,15 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddBethuyaKeyVaultConfiguration();
 
+// An explicit AI-unavailable response must not be retried by inherited resilience pipelines.
+builder.Services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
+{
+    var shouldRetry = options.Retry.ShouldHandle;
+    options.Retry.ShouldHandle = arguments =>
+        arguments.Outcome.Result?.Headers.Contains("X-Bethuya-AI-Unavailable") == true
+            ? ValueTask.FromResult(false)
+            : shouldRetry(arguments);
+});
 
 if (!builder.Environment.IsDevelopment())
 {
@@ -188,7 +197,7 @@ ConfigureBackendAuth(builder.Services
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
     })
     .ConfigureHttpClient(c => c.BaseAddress = backendBaseAddress))
-    .AddStandardResilienceHandler();
+    .AddStandardResilienceHandler(options => options.Retry.DisableForUnsafeHttpMethods());
 
 // Refit typed client for Backend Profile API (Aspire service discovery)
 ConfigureBackendAuth(builder.Services

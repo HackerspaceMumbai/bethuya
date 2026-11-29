@@ -14,8 +14,8 @@ public sealed partial class AIRouter(
     ILogger<AIRouter> logger) : IAIRouter
 {
     private readonly AIRoutingOptions _options = options.Value;
-    private static readonly string[] SensitiveFallbacks = ["Foundry", "Ollama", "OpenAI"];
-    private static readonly string[] NonSensitiveFallbacks = ["Ollama", "OpenAI"];
+    private static readonly string[] SensitiveFallbacks = ["FoundryLocal"];
+    private static readonly string[] NonSensitiveFallbacks = ["FoundryLocal", "Ollama", "OpenAI"];
 
     public IChatClient GetChatClient(DataSensitivity sensitivity)
     {
@@ -29,6 +29,15 @@ public sealed partial class AIRouter(
                 continue;
             }
 
+            if (!providerOptions.Enabled
+                || (sensitivity == DataSensitivity.Sensitive
+                    && (!providerOptions.IsLocal
+                        || !string.Equals(providerName, "FoundryLocal", StringComparison.OrdinalIgnoreCase))))
+            {
+                LogProviderDisabled(logger, providerName);
+                continue;
+            }
+
             // Skip cloud providers that are not configured with keys.
             if (string.IsNullOrWhiteSpace(providerOptions.ApiKey) && !providerOptions.IsLocal)
             {
@@ -39,8 +48,8 @@ public sealed partial class AIRouter(
             return CreateChatClient(providerName, providerOptions);
         }
 
-        throw new InvalidOperationException(
-            $"No configured AI provider was available for '{sensitivity}'. Checked: {string.Join(", ", GetProviderCandidates(sensitivity))}.");
+        throw new AIProviderUnavailableException(
+            $"No enabled AI provider is configured for '{sensitivity}'. Configure and enable a local provider or explicitly opt in to a permitted cloud integration. Sensitive data requires Foundry Local.");
     }
 
     public string GetProviderName(DataSensitivity sensitivity) => sensitivity switch
@@ -97,6 +106,9 @@ public sealed partial class AIRouter(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Provider {Provider} not configured, skipping")]
     private static partial void LogProviderMissing(ILogger logger, string provider);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Provider {Provider} disabled or not permitted for this request, skipping")]
+    private static partial void LogProviderDisabled(ILogger logger, string provider);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Provider {Provider} missing API key, skipping")]
     private static partial void LogMissingApiKey(ILogger logger, string provider);

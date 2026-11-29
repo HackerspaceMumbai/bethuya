@@ -14,6 +14,7 @@ public static class AgentEndpoints
     {
         var group = app.MapGroup("/api/agents")
             .WithTags("Agents")
+            .AddEndpointFilter<AIAvailabilityFilter>()
             .RequireRateLimiting(RateLimitPolicies.Ai);
 
         group.MapPost("/planner/{eventId:guid}", async (
