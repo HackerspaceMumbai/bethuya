@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-28] Validate mentor opt-in input (#104)
+- **Status:** done
+- **Agent/Owner:** Kiro (rahultapase); fix applied by Copilot CLI inside a Docker Sandbox
+- **Description:** `POST /api/community/mentorship/opt-in` persists undefined `MentorExpertiseArea` values (the backend `JsonStringEnumConverter` allows integers) and does not check `IntroductionBio` against its 500-character column. Return a validation problem for both before calling `MentorshipService`, matching the `/status` route.
+- **Acceptance:** Endpoint TUnit tests show an undefined area and a 501-character bio each return 400 with no mentor profile saved, and a valid opt-in with a 500-character bio still returns 200 and persists. Full `Hackmum.Bethuya.Tests` run passes.
+- **Completion Evidence:** Before the fix, 2 of 635 tests failed (both new tests got 200). After the fix, 635/635 pass on Linux in a Docker Sandbox and on the Windows host; `dotnet build Bethuya.slnx` has 0 warnings and 0 errors.
+
 ## [2026-11-22] Protect event mutation endpoints
 - **Status:** done
 - **Agent/Owner:** Tank

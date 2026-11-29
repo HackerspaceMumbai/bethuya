@@ -38,6 +38,22 @@ public static class MentorshipEndpoints
                 });
             }
 
+            if (request.ExpertiseAreas.Any(area => !Enum.IsDefined(area)))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["expertiseAreas"] = ["Expertise areas must contain only valid MentorExpertiseArea values."]
+                });
+            }
+
+            if (request.IntroductionBio?.Trim() is { Length: > 500 })
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["introductionBio"] = ["Introduction bio must be 500 characters or fewer."]
+                });
+            }
+
             var subject = user.GetSubject();
             if (subject is null)
             {

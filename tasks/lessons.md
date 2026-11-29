@@ -16,6 +16,12 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-28] JsonStringEnumConverter binds undefined enum integers
+- **What happened:** `POST /api/community/mentorship/opt-in` stored `MentorExpertiseArea` value `999` and accepted bios longer than the 500-character column (#104).
+- **Root cause:** `new JsonStringEnumConverter()` allows integer values by default, so undefined enum numbers bind without error; EF InMemory does not enforce `HasMaxLength`, so unit tests never hit the PostgreSQL limit.
+- **Fix:** Validate every enum entry with `Enum.IsDefined` and the trimmed bio length in the endpoint before calling the service, returning `ValidationProblem`.
+- **Prevention:** Write endpoints that accept enums or length-limited text must validate them explicitly; do not rely on JSON binding or the database to reject them.
+
 ## [2026-11-22] Archive retry provenance after a retired merged branch
 - **What happened:** A retained-merged guard based only on branch existence also rejected a newly created branch when its subsequent PR creation failed.
 - **Fix:** Record the confirmed preview and exact whole-tree SHA on generated commits; only that matching candidate can retry after older merged history.
