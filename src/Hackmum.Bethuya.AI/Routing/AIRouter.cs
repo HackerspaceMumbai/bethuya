@@ -15,7 +15,7 @@ public sealed partial class AIRouter(
 {
     private readonly AIRoutingOptions _options = options.Value;
     private static readonly string[] SensitiveFallbacks = ["FoundryLocal"];
-    private static readonly string[] NonSensitiveFallbacks = ["FoundryLocal", "Ollama", "OpenAI"];
+    private static readonly string[] NonSensitiveFallbacks = ["FoundryLocal", "Ollama", "AzureOpenAI", "OpenAI"];
 
     public IChatClient GetChatClient(DataSensitivity sensitivity)
     {
@@ -87,6 +87,11 @@ public sealed partial class AIRouter(
         // All supported providers (Foundry, FoundryLocal, Ollama, Azure OpenAI, OpenAI) expose
         // an OpenAI-compatible chat completions API. Foundry is now primary; others are fallbacks.
         var endpoint = new Uri(providerOptions.Endpoint);
+        if (string.Equals(providerName, "AzureOpenAI", StringComparison.OrdinalIgnoreCase)
+            && endpoint.AbsolutePath == "/")
+        {
+            endpoint = new Uri(endpoint, "openai/v1/");
+        }
         var modelId = providerOptions.ModelId ?? "default";
 
         LogCreatingClient(logger, providerName, endpoint, modelId);

@@ -18,11 +18,13 @@ var logPlannerUnavailable = LoggerMessage.Define(
     new EventId(1, "PlannerUnavailable"),
     "Model-backed hosted planner inference is not implemented; deterministic samples require explicit opt-in");
 
-app.MapPost("/responses", (PlannerResponsesRequest request) =>
+app.MapPost("/responses", (PlannerResponsesRequest request, HttpContext context) =>
 {
     if (!developmentSample)
     {
         logPlannerUnavailable(app.Logger, null);
+        context.Response.Headers[AIAvailabilityHttpExtensions.UnavailableHeader] = "true";
+        context.Response.Headers["X-Bethuya-Planner-Unimplemented"] = "true";
         return Results.Problem(
             statusCode: StatusCodes.Status503ServiceUnavailable,
             title: "AI unavailable",

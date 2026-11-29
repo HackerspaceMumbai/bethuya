@@ -15,15 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.AddBethuyaKeyVaultConfiguration();
 
-// An explicit AI-unavailable response must not be retried by inherited resilience pipelines.
-builder.Services.PostConfigureAll<HttpStandardResilienceOptions>(options =>
-{
-    var shouldRetry = options.Retry.ShouldHandle;
-    options.Retry.ShouldHandle = arguments =>
-        arguments.Outcome.Result?.Headers.Contains("X-Bethuya-AI-Unavailable") == true
-            ? ValueTask.FromResult(false)
-            : shouldRetry(arguments);
-});
+builder.Services.ExcludeAIUnavailableFromResilience();
 
 if (!builder.Environment.IsDevelopment())
 {

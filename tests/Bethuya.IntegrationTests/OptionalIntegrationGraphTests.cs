@@ -79,6 +79,7 @@ public sealed class OptionalIntegrationGraphTests
             .IsEqualTo(integration == "CopilotSdk" ? "true" : "false");
         if (integration == "Foundry")
         {
+            await Assert.That(environment["PlannerInvoker__BaseUrl"]).IsEqualTo("https+http://planner-hosted");
             var plannerEnvironment = await GetEnvironmentAsync(builder, "planner-hosted");
             await Assert.That(plannerEnvironment["Planner__EnableDevelopmentSample"]).IsEqualTo("false");
         }
@@ -142,6 +143,7 @@ public sealed class OptionalIntegrationGraphTests
         var environment = await GetEnvironmentAsync(builder, "backend");
         await Assert.That(environment["PlannerInvoker__Enabled"]).IsEqualTo("true");
         await Assert.That(environment["PlannerInvoker__DevelopmentSample"]).IsEqualTo("true");
+        await Assert.That(environment["PlannerInvoker__BaseUrl"]).IsEqualTo("https+http://planner-hosted");
         var plannerEnvironment = await GetEnvironmentAsync(builder, "planner-hosted");
         await Assert.That(plannerEnvironment["Planner__EnableDevelopmentSample"]).IsEqualTo("true");
         await Assert.That(builder.Resources.Single(resource => resource.Name == "backend")
@@ -176,6 +178,19 @@ public sealed class OptionalIntegrationGraphTests
         await Assert.That(environment["PlannerInvoker__Enabled"]).IsEqualTo("true");
         await Assert.That(environment["PlannerInvoker__BaseUrl"]).IsEqualTo("https://planner.example.test");
         await Assert.That(builder.Resources.Any(resource => resource.Name == "planner-hosted")).IsFalse();
+    }
+
+    /// <summary>An explicitly configured external endpoint takes precedence over the bundled planner.</summary>
+    [Test]
+    public async Task Compose_ExternalPlannerAndFoundry_UsesExplicitEndpoint()
+    {
+        await using var builder = await CreateBuilderAsync(
+            "ExternalServices:Foundry:Enabled=true",
+            "PlannerInvoker:Enabled=true",
+            "PlannerInvoker:BaseUrl=https://planner.example.test");
+        var environment = await GetEnvironmentAsync(builder, "backend");
+        await Assert.That(environment["PlannerInvoker__BaseUrl"]).IsEqualTo("https://planner.example.test");
+        await Assert.That(environment["PlannerInvoker__DevelopmentSample"]).IsEqualTo("false");
     }
 
     /// <summary>Residual cloud credentials and provider enablement cannot bypass integration switches.</summary>

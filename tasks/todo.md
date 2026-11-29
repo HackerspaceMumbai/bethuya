@@ -23,6 +23,14 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-29] Address optional cloud integration review
+- **Status:** done
+- **Agent/Owner:** Copilot
+- **Description:** Correct planner resilience and curation unavailable responses, Cloudinary opt-in guidance, and incompatible E2E planner configurations.
+- **Acceptance:** Focused endpoint and planner tests pass; both cloud-off and sample-enabled browser scenarios remain covered in separate runs.
+- **Completion Evidence:** All 655 Release TUnit tests and 37 optional-resource graph cases pass. Fresh isolated Aspire Playwright runs passed the cloud-off and sample-planner scenarios and all six backend-dependent community acceptance/graph tests. Azure OpenAI request-path regressions exercise both resource-root and preconfigured API-base endpoints.
+- **Additional review:** Verify bundled planner endpoint precedence, Azure OpenAI request paths, intentional AI-unavailable retry and circuit-breaker handling, missing Copilot CLI behavior, and sample E2E backend discovery.
+
 ## [2026-11-29] Make cloud resources optional for local development
 - **Status:** done
 - **Agent/Owner:** Neo (AppHost), Tank (runtime)

@@ -16,6 +16,24 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-29] Verify isolated container prerequisites
+- **What happened:** A later isolated Aspire run could not pull PostgreSQL or the container-network image because registry connections from the container runtime were refused. An earlier parallel Release build also failed during Copilot CLI extraction, then passed on retry.
+- **Prevention:** Check the active container runtime and registry connectivity before relying on a fresh browser run; retry transient build failures without changing shared tooling.
+
+## [2026-11-29] Avoid concurrent Aspire and test builds
+- **What happened:** Starting Aspire while the test suite was running caused its coordinated MSBuild child processes to exit prematurely.
+- **Prevention:** Finish build and test commands before starting or restarting an isolated AppHost.
+
+## [2026-11-29] Optional AI failures must not poison shared clients
+- **What happened:** Intentional AI-unavailable responses could open a shared circuit breaker, and the backend retried the bundled planner's permanent 503. Retained backend settings could also redirect the bundled planner.
+- **Fix:** Exclude marked responses from both retry and breaker predicates, explicitly select the bundled service URL, and test that ordinary 503 responses still retry.
+- **Prevention:** Exercise inherited and explicitly registered resilience pipelines together, and test stale consumer settings independently from AppHost configuration.
+
+## [2026-11-29] Separate cloud-off and sample-planner E2E runs
+- **What happened:** The cloud-off E2E scenario requires a disabled planner, while the planner-insights scenario requires a working planner. The insights test also raced Blazor hydration and matched multiple constraint labels.
+- **Fix:** Run both categories against separate service configurations, reuse the hydrated form setup, and select the specific insight headings.
+- **Prevention:** Verify both modes when adding tests with incompatible service settings, and inspect test discovery counts for each filter.
+
 ## [2026-11-29] Optional integrations need authoritative disabled configuration
 - **What happened:** Skipping optional credential injection still allowed backend/web user secrets to enable Cloudinary or social connections. The hosted planner also produced deterministic agendas under a Foundry label.
 - **Fix:** Disabled integrations explicitly clear runtime credentials. Deterministic output requires the separate development sample opt-in; non-sample mode reports unimplemented inference as 503. Graph regressions cover residual credentials.

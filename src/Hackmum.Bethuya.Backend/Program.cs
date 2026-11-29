@@ -27,6 +27,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 builder.Services.AddDataProtection();
 
 builder.AddServiceDefaults();
+builder.Services.ExcludeAIUnavailableFromResilience();
 builder.AddBethuyaApiAuthentication();
 builder.AddBethuyaAuthorization();
 builder.AddBethuyaInfrastructure();

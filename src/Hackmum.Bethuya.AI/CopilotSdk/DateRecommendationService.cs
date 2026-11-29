@@ -224,12 +224,22 @@ public sealed partial class DateRecommendationService : IDateRecommendationServi
 
             return client;
         }
+        catch (InvalidOperationException ex) when (IsMissingCopilotRuntime(ex))
+        {
+            LogClientStartFailed(_logger, ex);
+            throw new AIProviderUnavailableException(
+                "Copilot could not be started. Check the Copilot CLI installation or pick event dates manually.", ex);
+        }
         catch (Exception ex)
         {
             LogClientStartFailed(_logger, ex);
             throw;
         }
     }
+
+    internal static bool IsMissingCopilotRuntime(InvalidOperationException exception) =>
+        exception.Message.StartsWith("Copilot runtime not found at '", StringComparison.Ordinal)
+        && exception.Message.Contains("'. Ensure the SDK NuGet package was restored correctly", StringComparison.Ordinal);
 
     public async ValueTask DisposeAsync()
     {

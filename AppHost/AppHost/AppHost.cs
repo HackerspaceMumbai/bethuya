@@ -191,7 +191,8 @@ if (acaEnv is not null)
 if (plannerHosted is not null)
 {
     backend
-        .WithReference(plannerHosted);
+        .WithReference(plannerHosted)
+        .WithEnvironment("PlannerInvoker__BaseUrl", "https+http://planner-hosted");
 }
 
 if (externalPlannerEnabled && !string.IsNullOrWhiteSpace(externalPlannerBaseUrl))

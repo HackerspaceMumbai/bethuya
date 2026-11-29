@@ -15,7 +15,7 @@ public sealed partial class AIAvailabilityFilter(ILogger<AIAvailabilityFilter> l
         catch (AIProviderUnavailableException ex)
         {
             LogUnavailable(logger, ex);
-            context.HttpContext.Response.Headers["X-Bethuya-AI-Unavailable"] = "true";
+            context.HttpContext.Response.Headers[AIAvailabilityHttpExtensions.UnavailableHeader] = "true";
             return Results.Problem(
                 statusCode: StatusCodes.Status503ServiceUnavailable,
                 title: "AI unavailable",
