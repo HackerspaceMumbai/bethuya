@@ -42,4 +42,26 @@ public sealed class BethuyaDbContext(DbContextOptions<BethuyaDbContext> options)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(BethuyaDbContext).Assembly);
     }
+
+    /// <inheritdoc />
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ValidateSpeakers();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    /// <inheritdoc />
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ValidateSpeakers();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void ValidateSpeakers()
+    {
+        foreach (var entry in ChangeTracker.Entries<AgendaSession>().Where(e => e.State != EntityState.Deleted))
+        {
+            entry.Entity.ValidateSpeakers();
+        }
+    }
 }

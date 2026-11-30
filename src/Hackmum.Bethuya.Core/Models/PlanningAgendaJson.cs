@@ -57,6 +57,9 @@ public sealed class PlanningAgendaBlock
 public sealed class PlanningAgendaSpeaker
 {
     public required string Name { get; set; }
+    /// <summary>Gets or sets the optional GitHub username.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("github")]
+    public string? GitHubHandle { get; set; }
     public string? Role { get; set; }
 }
 

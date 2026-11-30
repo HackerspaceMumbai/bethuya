@@ -105,6 +105,13 @@ public static class PlanningCycleEndpoints
             {
                 return Results.Ok(await service.ApproveDraftAsync(cycleId, request, ct));
             }
+            catch (ArgumentException ex)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    [nameof(request.SessionSpeakers)] = [ex.Message]
+                });
+            }
             catch (KeyNotFoundException ex)
             {
                 return Results.NotFound(ex.Message);

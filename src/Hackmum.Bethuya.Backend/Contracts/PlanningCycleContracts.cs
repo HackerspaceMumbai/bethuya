@@ -17,7 +17,8 @@ public sealed record GeneratePlannerDraftRequest(
 public sealed record ApprovePlannerDraftRequest(
     Guid DraftId,
     string EditedMarkdown,
-    string ApprovedBy);
+    string ApprovedBy,
+    Dictionary<string, List<SessionSpeaker>>? SessionSpeakers = null);
 
 public sealed record PublishPlanningCycleRequest(
     Guid DraftId,

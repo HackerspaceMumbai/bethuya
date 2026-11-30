@@ -17,6 +17,7 @@ public static class SessionNormalizationEngine
             .Select(NormalizeSpeaker)
             .Where(s => !string.IsNullOrWhiteSpace(s.Name))
             .ToArray();
+        SessionSpeaker.Validate(speakers.Select(s => new SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle }));
 
         if (session.Duration is not null && session.Duration <= TimeSpan.Zero)
         {

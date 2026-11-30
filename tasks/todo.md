@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-30] Support multiple speakers per session
+- **Status:** done
+- **Agent/Owner:** Copilot (needs squad review)
+- **Description:** Replace singular session speakers with validated owned JSON values, migrate legacy data, retain all imported/planner speakers, and support human speaker edits.
+- **Acceptance:** Persistence, legacy parsing, validation and editor regressions pass; affected builds pass; commit without opening a PR.
+- **Completion Evidence:** Debug/Release affected-project builds have zero warnings/errors; 672/672 Release TUnit cases pass. Targeted Playwright for .NET verifies add/remove, duplicate handles, field-level invalid state/error associations and actual keyboard focus; screenshot retained in session artifacts. PostgreSQL fixture verifies legacy metadata conversion, empty lists, reversible single-speaker downgrade and refusal to discard co-presenters. Precommit review finding on cancelled editor references was fixed; narrowed follow-up review is clean and performance review found no meaningful regression. The pre-existing fixed Aspire backend port required session-owned verification hosts on alternate ports, without touching other running checkouts.
+
 ## [2026-11-29] Address optional cloud integration review
 - **Status:** done
 - **Agent/Owner:** Copilot

@@ -4,6 +4,57 @@ namespace Hackmum.Bethuya.E2E.Tests;
 [TestClass]
 public class EventFlowTests : BethuyaE2ETest
 {
+    /// <summary>Verifies co-speaker editing, validation and keyboard-operated removal without an AI provider.</summary>
+    [TestMethod]
+    public async Task EventDetail_CoSpeakers_ShouldAddValidateAndRemove()
+    {
+        await GotoWithBudgetAsync("/events/00000000-0000-0000-0000-000000000000");
+        await Page.WaitForFunctionAsync("""
+            () => {
+                const button = document.querySelector("[data-test='add-session-btn'] button");
+                return button && Array.from(button.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+            }
+            """);
+        await Page.Locator("[data-test='add-session-btn'] button").ClickAsync();
+        await Page.GetByPlaceholder("Session title (required)").FillAsync("Co-presented workshop");
+        var addSpeaker = Page.Locator("[data-test='add-session-speaker'] button");
+        await addSpeaker.ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true }).ClickAsync();
+        var firstName = Page.GetByLabel("Speaker 1 name (required)", new() { Exact = true });
+        await Assertions.Expect(firstName).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(firstName).ToBeFocusedAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Enter this speaker");
+        await Page.GetByLabel("Speaker 1 name (required)", new() { Exact = true }).FillAsync("Presenter One");
+        await Page.GetByLabel("Speaker 1 GitHub handle", new() { Exact = true }).FillAsync("presenter-one");
+        await addSpeaker.ClickAsync();
+        await Page.GetByLabel("Speaker 2 name (required)", new() { Exact = true }).FillAsync("Presenter Two");
+        await Page.GetByLabel("Speaker 2 GitHub handle", new() { Exact = true }).FillAsync("Presenter-One");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true }).ClickAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("already used");
+        var secondHandle = Page.GetByLabel("Speaker 2 GitHub handle", new() { Exact = true });
+        await Assertions.Expect(secondHandle).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(secondHandle).ToBeFocusedAsync();
+        await Page.GetByLabel("Speaker 2 GitHub handle", new() { Exact = true }).FillAsync("presenter-two");
+        var remove = Page.Locator("[data-test='remove-session-speaker'] button").Last;
+        await remove.FocusAsync();
+        await remove.PressAsync("Enter");
+        await Assertions.Expect(Page.Locator("[data-test='session-speaker-row']")).ToHaveCountAsync(1);
+        await addSpeaker.ClickAsync();
+        await Page.GetByLabel("Speaker 2 name (required)", new() { Exact = true }).FillAsync("Presenter Two");
+        await Page.GetByLabel("Speaker 2 GitHub handle", new() { Exact = true }).FillAsync("presenter-two");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Add", Exact = true }).ClickAsync();
+        await Assertions.Expect(Page.Locator("[data-test='session-speakers']")).ToContainTextAsync("Presenter One");
+        await Assertions.Expect(Page.Locator("[data-test='session-speakers']")).ToContainTextAsync("Presenter Two");
+        var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
+        if (await personaToggle.IsVisibleAsync() && (await personaToggle.InnerTextAsync()).Contains("Hide", StringComparison.Ordinal))
+        {
+            await personaToggle.ClickAsync();
+        }
+        var output = Environment.GetEnvironmentVariable("BETHUYA_SCREENSHOT_DIR") ?? Path.Combine(Environment.CurrentDirectory, "artifacts");
+        Directory.CreateDirectory(output);
+        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "session-co-speakers.png"), FullPage = true });
+    }
+
     /// <summary>Verifies manual event operations and actionable AI errors with cloud integrations disabled.</summary>
     [TestMethod]
     [TestCategory("CloudOff")]

@@ -44,7 +44,11 @@ public sealed partial class SessionIngestionService(
                 .FirstOrDefaultAsync(e => e.Id == eventId, ct)
                 ?? throw new KeyNotFoundException($"Event {eventId} was not found.");
 
-            evt.Agenda ??= new Agenda { EventId = evt.Id };
+            if (evt.Agenda is null)
+            {
+                evt.Agenda = new Agenda { EventId = evt.Id };
+                dbContext.Agendas.Add(evt.Agenda);
+            }
             var existingSourceIds = evt.Agenda.Sessions
                 .Where(s => s.Source == SessionSource.Sessionize && s.SourceSessionId is not null)
                 .Select(s => s.SourceSessionId!)
@@ -61,7 +65,9 @@ public sealed partial class SessionIngestionService(
                     continue;
                 }
 
-                evt.Agenda.Sessions.Add(ToAgendaSession(session, nextOrder++));
+                var importedSession = ToAgendaSession(session, nextOrder++);
+                evt.Agenda.Sessions.Add(importedSession);
+                dbContext.AgendaSessions.Add(importedSession);
                 if (session.SourceSessionId is not null)
                 {
                     existingSourceIds.Add(session.SourceSessionId);
@@ -82,7 +88,6 @@ public sealed partial class SessionIngestionService(
 
     private static AgendaSession ToAgendaSession(NormalizedSession session, int order)
     {
-        var primarySpeaker = session.Speakers.FirstOrDefault();
         var startTime = session.PreferredStartTime is null
             ? TimeOnly.MinValue
             : TimeOnly.FromDateTime(session.PreferredStartTime.Value.DateTime);
@@ -94,10 +99,13 @@ public sealed partial class SessionIngestionService(
         {
             Title = session.Title,
             Description = session.Description,
-            Speaker = primarySpeaker?.Name,
-            SpeakerGitHubHandle = primarySpeaker?.GitHubHandle,
-            SpeakerTwitterHandle = primarySpeaker?.TwitterHandle,
-            SpeakerAvatarUrl = primarySpeaker?.AvatarUrl,
+            Speakers = session.Speakers.Select(s => new SessionSpeaker
+            {
+                Name = s.Name,
+                GitHubHandle = s.GitHubHandle,
+                TwitterHandle = s.TwitterHandle,
+                AvatarUrl = s.AvatarUrl
+            }).ToList(),
             Source = session.Source,
             SourceSessionId = session.SourceSessionId,
             ScheduledStartAt = session.PreferredStartTime,

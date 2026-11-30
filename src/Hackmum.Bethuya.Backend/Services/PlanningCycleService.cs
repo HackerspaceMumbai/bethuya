@@ -184,6 +184,21 @@ public sealed class PlanningCycleService(BethuyaDbContext db, IAgentInvoker plan
             ?? throw new InvalidOperationException("Stored agenda_json is invalid and cannot be approved.");
 
         var reconciled = PlanningAgendaValidator.ReconcileFromMarkdown(agendaJson, request.EditedMarkdown);
+        if (request.SessionSpeakers is not null)
+        {
+            foreach (var (blockId, speakers) in request.SessionSpeakers)
+            {
+                var block = reconciled.Agenda.Blocks.SingleOrDefault(b => b.BlockId == blockId)
+                    ?? throw new InvalidOperationException($"Unknown agenda block '{blockId}'.");
+                SessionSpeaker.Validate(speakers);
+                block.Speakers = speakers.Select(s => new PlanningAgendaSpeaker
+                {
+                    Name = s.Name,
+                    GitHubHandle = s.GitHubHandle,
+                    Role = block.Speakers.FirstOrDefault(old => old.Name == s.Name)?.Role
+                }).ToList();
+            }
+        }
         var validationErrors = PlanningAgendaValidator.Validate(reconciled);
         if (validationErrors.Count > 0)
         {

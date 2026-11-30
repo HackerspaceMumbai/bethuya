@@ -37,7 +37,8 @@ public sealed record GeneratePlannerDraftDto(
 public sealed record ApprovePlannerDraftDto(
     Guid DraftId,
     string EditedMarkdown,
-    string ApprovedBy);
+    string ApprovedBy,
+    Dictionary<string, List<Hackmum.Bethuya.Core.Models.SessionSpeaker>>? SessionSpeakers = null);
 
 public sealed record PublishPlanningCycleDto(
     Guid DraftId,
@@ -116,6 +117,9 @@ public sealed class PlanningAgendaBlockDto
 public sealed class PlanningAgendaSpeakerDto
 {
     public required string Name { get; set; }
+    /// <summary>Gets or sets the optional GitHub username.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("github")]
+    public string? GitHubHandle { get; set; }
     public string? Role { get; set; }
 }
 

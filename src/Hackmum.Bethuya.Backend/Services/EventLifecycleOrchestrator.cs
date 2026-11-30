@@ -444,9 +444,9 @@ public sealed partial class EventLifecycleOrchestrator(
                 .Append(": ")
                 .Append(EscapeMarkdown(session.Title));
 
-            if (!string.IsNullOrWhiteSpace(session.Speaker))
+            if (session.Speakers.Count > 0)
             {
-                builder.Append(" (").Append(EscapeMarkdown(session.Speaker)).Append(')');
+                builder.Append(" (").Append(string.Join(", ", session.Speakers.Select(s => EscapeMarkdown(s.Name)))).Append(')');
             }
 
             builder.AppendLine();

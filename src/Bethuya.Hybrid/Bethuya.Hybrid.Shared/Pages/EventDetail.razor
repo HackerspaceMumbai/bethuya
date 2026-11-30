@@ -323,7 +323,7 @@
                                             <div class="space-y-3">
                                                 <BbInput @bind-Value="session.Title" Placeholder="Session title" />
                                                 <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                                                    <BbInput @bind-Value="session.Speaker" Placeholder="Speaker name" />
+                                                    <Bethuya.Hybrid.Shared.Components.SessionSpeakerEditor @ref="session.SpeakerEditor" Speakers="session.Speakers" />
                                                     <BbInput @bind-Value="session.Format" Placeholder="Format tag" />
                                                 </div>
                                                 <div class="flex flex-wrap gap-3">
@@ -337,7 +337,7 @@
                                                 <BbTextarea @bind-Value="session.Description" Placeholder="Session description" />
                                                 <div class="flex gap-2">
                                                     <BbButton Variant="ButtonVariant.Default" Size="ButtonSize.Small"
-                                                              OnClick="@(() => session.IsEditing = false)">
+                                                              OnClick="@(() => SaveSession(session))">
                                                         Save
                                                     </BbButton>
                                                     <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small"
@@ -365,9 +365,11 @@
                                                         }
                                                     </div>
                                                     <h3 class="text-lg font-semibold leading-tight">@session.Title</h3>
-                                                    @if (!string.IsNullOrWhiteSpace(session.Speaker))
+                                                    @if (session.Speakers.Count > 0)
                                                     {
-                                                        <p class="mt-1 text-sm text-muted-foreground">@session.Speaker</p>
+                                                        <p class="mt-1 text-sm text-foreground" data-test="session-speakers">
+                                                            @string.Join(", ", session.Speakers.Select(s => s.GitHubHandle is null ? s.Name : $"{s.Name} (@{s.GitHubHandle})"))
+                                                        </p>
                                                     }
                                                     @if (!string.IsNullOrWhiteSpace(session.Description))
                                                     {
@@ -450,7 +452,7 @@
                         <div class="space-y-3">
                             <BbInput @bind-Value="newSession.Title" Placeholder="Session title (required)" />
                             <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                                <BbInput @bind-Value="newSession.Speaker" Placeholder="Speaker name" />
+                                <Bethuya.Hybrid.Shared.Components.SessionSpeakerEditor @ref="newSession.SpeakerEditor" Speakers="newSession.Speakers" />
                                 <BbInput @bind-Value="newSession.Format" Placeholder="Format tag" />
                             </div>
                             <div class="flex flex-wrap gap-3">
@@ -780,7 +782,8 @@
         public Guid Id { get; set; } = Guid.NewGuid();
         public string BlockId { get; set; } = "";
         public string Title { get; set; } = "";
-        public string Speaker { get; set; } = "";
+        public List<Hackmum.Bethuya.Core.Models.SessionSpeaker> Speakers { get; set; } = [];
+        public Bethuya.Hybrid.Shared.Components.SessionSpeakerEditor? SpeakerEditor { get; set; }
         public string StartTime { get; set; } = "09:00";
         public string EndTime { get; set; } = "09:30";
         public string Description { get; set; } = "";
@@ -815,7 +818,7 @@
         Guid Id,
         string StableKey,
         string Title,
-        string Speaker,
+        string Speakers,
         string StartTime,
         string EndTime,
         string Description,
@@ -826,7 +829,7 @@
             session.Id,
             GetBlockStableKey(session),
             NormalizeDiffValue(session.Title),
-            NormalizeDiffValue(session.Speaker),
+            SpeakerFingerprint(session.Speakers),
             NormalizeDiffValue(session.StartTime),
             NormalizeDiffValue(session.EndTime),
             NormalizeDiffValue(session.Description),
@@ -835,7 +838,7 @@
 
         public bool Matches(PlanningAgendaBlockDto block, int order) =>
             string.Equals(Title, NormalizeDiffValue(block.Title), StringComparison.Ordinal) &&
-            string.Equals(Speaker, NormalizeDiffValue(block.Speakers.FirstOrDefault()?.Name), StringComparison.Ordinal) &&
+            string.Equals(Speakers, SpeakerFingerprint(block.Speakers.Select(s => new Hackmum.Bethuya.Core.Models.SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle })), StringComparison.Ordinal) &&
             string.Equals(StartTime, NormalizeDiffValue(block.Start), StringComparison.Ordinal) &&
             string.Equals(EndTime, NormalizeDiffValue(block.End), StringComparison.Ordinal) &&
             string.Equals(Description, NormalizeDiffValue(block.Description), StringComparison.Ordinal) &&
@@ -1235,8 +1238,12 @@
 
     // ── Session CRUD ──
 
-    private void AddSession()
+    private async Task AddSession()
     {
+        if (!await ValidateSessionSpeakersAsync(newSession))
+        {
+            return;
+        }
         if (string.IsNullOrWhiteSpace(newSession.Title))
             return;
 
@@ -1290,7 +1297,7 @@
             Id = session.Id,
             BlockId = session.BlockId,
             Title = session.Title,
-            Speaker = session.Speaker,
+            Speakers = [.. session.Speakers],
             StartTime = session.StartTime,
             EndTime = session.EndTime,
             Description = session.Description,
@@ -1305,7 +1312,7 @@
         if (editSnapshots.TryGetValue(session.Id, out var snapshot))
         {
             session.Title = snapshot.Title;
-            session.Speaker = snapshot.Speaker;
+            session.Speakers = [.. snapshot.Speakers];
             session.StartTime = snapshot.StartTime;
             session.EndTime = snapshot.EndTime;
             session.Description = snapshot.Description;
@@ -1313,9 +1320,43 @@
             editSnapshots.Remove(session.Id);
         }
         session.IsEditing = false;
+        session.SpeakerEditor = null;
     }
 
     // ── AI Draft ──
+
+    private static string SpeakerFingerprint(IEnumerable<Hackmum.Bethuya.Core.Models.SessionSpeaker> speakers)
+        => System.Text.Json.JsonSerializer.Serialize(speakers.Select(s => new { s.Name, s.GitHubHandle }));
+
+    private async Task<bool> ValidateSessionSpeakersAsync(SessionViewModel session)
+    {
+        if (session.SpeakerEditor is not null && !await session.SpeakerEditor.ValidateAsync())
+        {
+            return false;
+        }
+        try
+        {
+            Hackmum.Bethuya.Core.Models.SessionSpeaker.Validate(session.Speakers);
+            return true;
+        }
+        catch (ArgumentException ex)
+        {
+            statusMessage = ex.Message;
+            return false;
+        }
+    }
+
+    private async Task SaveSession(SessionViewModel session)
+    {
+        if (!await ValidateSessionSpeakersAsync(session))
+        {
+            return;
+        }
+        session.IsEditing = false;
+        session.SpeakerEditor = null;
+        editSnapshots.Remove(session.Id);
+        statusMessage = null;
+    }
 
     private async Task DraftWithAiAsync(string? steeringPrompt = null, string? steeringLabel = null)
     {
@@ -1451,6 +1492,13 @@
 
     private async Task ApproveScheduleAsync()
     {
+        foreach (var session in sessions)
+        {
+            if (!await ValidateSessionSpeakersAsync(session))
+            {
+                return;
+            }
+        }
         if (_activeCycle?.ActiveDraft is null || string.IsNullOrWhiteSpace(_plannerMarkdown))
         {
             statusMessage = "No planner draft is available to approve.";
@@ -1464,7 +1512,9 @@
                 new ApprovePlannerDraftDto(
                     DraftId: _activeCycle.ActiveDraft.DraftId,
                     EditedMarkdown: _plannerMarkdown,
-                    ApprovedBy: "organizer"));
+                    ApprovedBy: "organizer",
+                    SessionSpeakers: sessions.Where(s => !string.IsNullOrWhiteSpace(s.BlockId))
+                        .ToDictionary(s => s.BlockId, s => s.Speakers)));
 
             ApplyDraftToUi(_activeCycle.ActiveDraft);
             _newlyGeneratedBlockIds.Clear();
@@ -1600,7 +1650,11 @@
                     Id = snapshot?.Id ?? Guid.NewGuid(),
                     BlockId = block.BlockId,
                     Title = block.Title,
-                    Speaker = block.Speakers.FirstOrDefault()?.Name ?? string.Empty,
+                    Speakers = block.Speakers.Select(s => new Hackmum.Bethuya.Core.Models.SessionSpeaker
+                    {
+                        Name = s.Name,
+                        GitHubHandle = s.GitHubHandle
+                    }).ToList(),
                     StartTime = block.Start,
                     EndTime = block.End,
                     Description = block.Description,

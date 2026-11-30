@@ -14,6 +14,41 @@ namespace Hackmum.Bethuya.Tests.Workflows;
 public sealed class PlanningCycleWorkflowTests
 {
     [Test]
+    public async Task ApproveDraftAsync_DuplicateHandles_RejectsWithoutPersisting()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("duplicates"));
+        var draft = cycle.ActiveDraft!;
+        var blockId = draft.AgendaJson.Agenda.Blocks[0].BlockId;
+        var request = new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "tester",
+            new() { [blockId] = [new() { Name = "One", GitHubHandle = "same" }, new() { Name = "Two", GitHubHandle = "Same" }] });
+        await Assert.That(async () => { _ = await service.ApproveDraftAsync(cycle.CycleId, request); }).Throws<ArgumentException>();
+        db.ChangeTracker.Clear();
+        await Assert.That((await service.GetActiveCycleAsync(evt.Id))!.Status).IsEqualTo(PlanningCycleStatus.Drafting);
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_CoSpeakers_PersistsAllThroughPublication()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("co-speakers"));
+        var draft = cycle.ActiveDraft!;
+        var blockId = draft.AgendaJson.Agenda.Blocks[0].BlockId;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
+            draft.DraftId, draft.MarkdownAgenda, "tester",
+            new() { [blockId] = [new() { Name = "One", GitHubHandle = "one" }, new() { Name = "Two", GitHubHandle = "two" }] }));
+        var published = await service.PublishAsync(cycle.CycleId, new PublishPlanningCycleRequest(draft.DraftId, "tester"));
+        string?[] expectedHandles = ["one", "two"];
+        await Assert.That(published.AgendaJson.Agenda.Blocks[0].Speakers.Select(s => s.GitHubHandle)).IsEquivalentTo(expectedHandles);
+    }
+
+    [Test]
     public async Task PlanningCycleCreation_PersistsConversationId()
     {
         await using var db = CreateDbContext();

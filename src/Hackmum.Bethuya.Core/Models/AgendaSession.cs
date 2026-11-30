@@ -7,10 +7,8 @@ public sealed class AgendaSession
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public Guid AgendaId { get; init; }
     public required string Title { get; set; }
-    public string? Speaker { get; set; }
-    public string? SpeakerGitHubHandle { get; set; }
-    public string? SpeakerTwitterHandle { get; set; }
-    public string? SpeakerAvatarUrl { get; set; }
+    /// <summary>Gets or sets the speakers for this session; breaks may have none.</summary>
+    public List<SessionSpeaker> Speakers { get; set; } = [];
     public TimeOnly StartTime { get; set; }
     public TimeOnly EndTime { get; set; }
     public DateTimeOffset? ScheduledStartAt { get; set; }
@@ -102,7 +100,11 @@ public sealed class AgendaSession
         {
             throw new InvalidOperationException("Session duration must be greater than zero.");
         }
+
     }
+
+    /// <summary>Validates the session-local speaker list.</summary>
+    public void ValidateSpeakers() => SessionSpeaker.Validate(Speakers);
 
     public void MarkPendingUpload(DateTimeOffset? dueAt)
     {

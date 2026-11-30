@@ -74,6 +74,14 @@ public static partial class PlanningAgendaValidator
         var computedDuration = 0.0;
         foreach (var block in agenda.Agenda.Blocks)
         {
+            try
+            {
+                SessionSpeaker.Validate(block.Speakers.Select(s => new SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle }));
+            }
+            catch (ArgumentException ex)
+            {
+                errors.Add($"agenda_json block '{block.BlockId}': {ex.Message}");
+            }
             if (!TryParseTime(block.Start, out var start))
             {
                 errors.Add($"agenda_json block '{block.BlockId}' has invalid start '{block.Start}'.");
