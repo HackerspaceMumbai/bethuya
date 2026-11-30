@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-30] .NET 11 evaluation, Execution 1: audit and shortlist (no application edits)
+- **Status:** done
+- **Agent/Owner:** Copilot (human approval gate after this execution)
+- **Description:** Run Execution 1 of `docs/dotnet11/spec.md` on local `eval/dotnet-11` (cut from clean `origin/main` @ 8ad8059, setup commit f8f5837). Determine the actual database engine per environment and whether AppHost is file-based; trace the registration, curation and Community Passport paths; classify each finding A (.NET 10-fixable), B (automatic .NET 11), C (.NET 11-only) or D (framework-independent); check stable .NET 11 / EF Core 11 compatibility from official documentation and package metadata; shortlist 3-5 measurable, code-grounded candidates in `docs/dotnet11/assessment.md`. Read-only: no edits to `src/**`, `tests/**`, `AppHost/**`, `global.json` or `Directory.*.props`, no target-framework change, no benchmark implementation, no push, PR or merge.
+- **Acceptance:** `docs/dotnet11/assessment.md` records the assessed `main` SHA, evidence links, DB engine per environment, the opportunity matrix, compatibility blockers marked Applies / Does not apply / Requires verification, and the shortlist; `tasks/todo.md` and the `tasks/lessons.md` entry are committed locally on `eval/dotnet-11`; execution stops for human shortlist approval before Execution 2.
+- **Completion Evidence:** Assessment written with code-grounded evidence, official compatibility references, four shortlist candidates, and explicit NOT MEASURED status. Stale local `main` and SQL Server E2E/PostgreSQL mismatch recorded. No application code, benchmark code, tests, builds, remote changes, or measurements.
+
 ## [2026-11-29] Address optional cloud integration review
 - **Status:** done
 - **Agent/Owner:** Copilot

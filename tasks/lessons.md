@@ -1001,3 +1001,9 @@ The original backend implementation deferred the organizer UI, but the PRD succe
 
 ## 2026-11-20 - Outbox completion atomicity
 - An EF execution strategy alone does not make multiple database operations atomic. When recording the external publication result, wrap the conditional outbox completion and event-state update in an explicit transaction inside the execution strategy, and test rollback when the event update fails.
+
+## [2026-11-30] Do not trust a stale local main branch
+- **What happened:** The requested `git switch main` / `git pull --ff-only` setup could not produce a current branch in this worktree. The local `main` ref was stale and diverged from `origin/main`; in the main checkout, `main` was already attached to another worktree. Creating the evaluation branch from the current HEAD would have used the wrong base.
+- **Root cause:** A local branch name is not proof that its commit matches the current remote default branch, and Git prevents switching to a branch checked out in another worktree.
+- **Fix:** Fetched `origin/main`, recorded its SHA (`8ad8059b6b2e0c5c2d7c1787513069ee81293ed0`), created `eval/dotnet-11` from `origin/main` with `--no-track`, and verified the new branch HEAD equaled the remote SHA before adding the package files.
+- **Prevention:** Check the working tree and worktree topology first. If switching/pulling local `main` fails, fetch the remote branch, record its SHA, create from `origin/main` without tracking, and verify `HEAD == origin/main` before committing.
