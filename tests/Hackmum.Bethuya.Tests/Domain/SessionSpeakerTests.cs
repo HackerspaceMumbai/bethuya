@@ -93,6 +93,17 @@ public sealed class SessionSpeakerTests
     }
 
     [Test]
+    public async Task Validate_TitleWithLineBreak_IsRejected()
+    {
+        var agenda = CreatePlanningAgenda();
+        agenda.Agenda.Blocks[0].Title = "Intro\nAdvanced";
+
+        var errors = PlanningAgendaValidator.Validate(agenda);
+
+        await Assert.That(errors.Any(e => e.Contains("line breaks", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
     public async Task Normalize_DuplicateHandles_ReportsSessionIdentity()
     {
         var session = new NormalizedSession("Panel", null,

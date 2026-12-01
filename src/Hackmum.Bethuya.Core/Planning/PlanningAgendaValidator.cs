@@ -116,6 +116,10 @@ public static partial class PlanningAgendaValidator
             {
                 errors.Add($"agenda_json block '{block.BlockId}' title is required.");
             }
+            else if (block.Title.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            {
+                errors.Add($"agenda_json block '{block.BlockId}' title cannot contain line breaks; keep each session title on one line.");
+            }
 
             if (string.IsNullOrWhiteSpace(block.Description))
             {
