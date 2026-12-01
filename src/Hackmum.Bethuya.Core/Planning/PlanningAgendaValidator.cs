@@ -232,16 +232,31 @@ public static partial class PlanningAgendaValidator
                 continue;
             }
             var referencesLineup = oldSpeakers.Any(s => markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase));
+            // Old names or handles contained in a current one (Alice -> Alice Smith) must not count as stale references.
+            var markdownWithoutCurrent = RemoveCurrentSpeakerReferences(markdown, newSpeakers);
             if (oldSpeakers.Any(old => !newSpeakers.Any(s => string.Equals(s.Name, old.Name, StringComparison.OrdinalIgnoreCase))
-                    && markdown.Contains(old.Name, StringComparison.OrdinalIgnoreCase))
+                    && markdownWithoutCurrent.Contains(old.Name, StringComparison.OrdinalIgnoreCase))
                 || oldSpeakers.Any(old => old.GitHubHandle is { } handle
                     && !newSpeakers.Any(s => string.Equals(s.GitHubHandle, handle, StringComparison.OrdinalIgnoreCase))
-                    && markdown.Contains($"@{handle}", StringComparison.OrdinalIgnoreCase))
+                    && markdownWithoutCurrent.Contains($"@{handle}", StringComparison.OrdinalIgnoreCase))
                 || (referencesLineup && newSpeakers.Any(s => !markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase))))
             {
                 throw new InvalidOperationException($"Markdown for session '{current.Title}' describes a different speaker lineup. Update the speaker names and handles in the draft text before approving.");
             }
         }
+    }
+
+    private static string RemoveCurrentSpeakerReferences(string markdown, IEnumerable<PlanningAgendaSpeaker> speakers)
+    {
+        var references = speakers
+            .SelectMany(s => s.GitHubHandle is { } handle ? new[] { s.Name, $"@{handle}" } : [s.Name])
+            .Where(reference => !string.IsNullOrWhiteSpace(reference))
+            .OrderByDescending(reference => reference.Length);
+        foreach (var reference in references)
+        {
+            markdown = markdown.Replace(reference, " ", StringComparison.OrdinalIgnoreCase);
+        }
+        return markdown;
     }
 
     public static IReadOnlyList<string> ValidateMarkdownConsistency(PlanningAgendaJson agenda, string markdownAgenda)

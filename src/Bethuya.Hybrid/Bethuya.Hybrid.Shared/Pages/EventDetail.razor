@@ -1561,7 +1561,7 @@
                 return;
             }
             _activeCycle = approvedCycle;
-            if (showAddForm || sessions.Any(s => s.IsEditing)
+            if (sessions.Any(s => s.IsEditing)
                 || !string.Equals(_plannerMarkdown, markdownAtApproval, StringComparison.Ordinal)
                 || !sessions.Select(SessionSnapshot.From).SequenceEqual(sessionsAtApproval))
             {

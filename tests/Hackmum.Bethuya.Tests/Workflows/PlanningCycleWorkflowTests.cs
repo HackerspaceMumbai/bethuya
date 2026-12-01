@@ -55,6 +55,21 @@ public sealed class PlanningCycleWorkflowTests
     }
 
     [Test]
+    public async Task ApproveDraftAsync_SpeakerNameExtendedInMarkdown_Approves()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("rename"));
+        var draft = cycle.ActiveDraft!;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda + "\nHost Smith presents the opening.",
+                "tester", new() { ["b1"] = [new() { Name = "Host Smith" }] }));
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[0].Speakers[0].Name).IsEqualTo("Host Smith");
+    }
+
+    [Test]
     public async Task ApproveDraftAsync_SameNamedSpeakers_PreservesRolesWithRows()
     {
         await using var db = CreateDbContext();
