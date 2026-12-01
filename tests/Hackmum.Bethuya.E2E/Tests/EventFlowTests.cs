@@ -55,9 +55,9 @@ public class EventFlowTests : BethuyaE2ETest
         {
             await personaToggle.ClickAsync();
         }
-        var output = Environment.GetEnvironmentVariable("BETHUYA_SCREENSHOT_DIR") ?? Path.Combine(Environment.CurrentDirectory, "artifacts");
+        var output = Environment.GetEnvironmentVariable("BETHUYA_SCREENSHOT_DIR") ?? Path.Join(Environment.CurrentDirectory, "artifacts");
         Directory.CreateDirectory(output);
-        await Page.ScreenshotAsync(new() { Path = Path.Combine(output, "session-co-speakers.png"), FullPage = true });
+        await Page.ScreenshotAsync(new() { Path = Path.Join(output, "session-co-speakers.png"), FullPage = true });
     }
 
     /// <summary>Verifies manual event operations and actionable AI errors with cloud integrations disabled.</summary>
