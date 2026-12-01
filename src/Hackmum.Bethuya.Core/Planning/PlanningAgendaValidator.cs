@@ -155,7 +155,7 @@ public static partial class PlanningAgendaValidator
         var timeline = new List<(string Start, string End, string Title)>();
         foreach (var line in lines)
         {
-            var match = TimelineLineRegex().Match(line);
+            var match = MatchTimelineLine(line);
             if (!match.Success)
             {
                 continue;
@@ -197,12 +197,12 @@ public static partial class PlanningAgendaValidator
     public static string ReplaceMarkdownTimeline(PlanningAgendaJson agenda, string markdown)
     {
         var lines = markdown.Split('\n');
-        var firstRow = Array.FindIndex(lines, line => TimelineLineRegex().IsMatch(line.Trim()));
+        var firstRow = Array.FindIndex(lines, line => MatchTimelineLine(line.Trim()).Success);
         if (firstRow < 0)
         {
             throw new InvalidOperationException("Timeline changes require a Markdown table with | HH:mm | HH:mm | Title | rows. Update the draft text before approving.");
         }
-        if (lines.Any(line => TimelineLineRegex().Match(line.Trim()) is { Success: true } match
+        if (lines.Any(line => MatchTimelineLine(line.Trim()) is { Success: true } match
             && !string.IsNullOrWhiteSpace(match.Groups["extra"].Value)))
         {
             throw new InvalidOperationException("Timeline changes cannot replace a Markdown table with additional columns. Move speaker, room or resource details outside the timeline table before approving.");
@@ -215,7 +215,7 @@ public static partial class PlanningAgendaValidator
             {
                 result.AddRange(agenda.Agenda.Blocks.Select(block => $"| {block.Start} | {block.End} | {EscapeTableTitle(block.Title)} |"));
             }
-            if (!TimelineLineRegex().IsMatch(lines[index].Trim()))
+            if (!MatchTimelineLine(lines[index].Trim()).Success)
             {
                 result.Add(lines[index].TrimEnd('\r'));
             }
@@ -317,7 +317,20 @@ public static partial class PlanningAgendaValidator
     [GeneratedRegex(@"\\([\\|])")]
     private static partial Regex EscapedTableCharacterRegex();
 
-    [GeneratedRegex(@"^\|\s*(?<start>\d{2}:\d{2})\s*\|\s*(?<end>\d{2}:\d{2})\s*\|\s*(?<title>(?:\\.|[^|\\])+?)\s*(?:\|(?<extra>.*))?$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^\|\s*(?<start>\d{2}:\d{2})\s*\|\s*(?<end>\d{2}:\d{2})\s*\|\s*(?<title>(?:\\.|[^|\\])+?)\s*(?:\|(?<extra>.*))?$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex TimelineLineRegex();
+
+    // The lazy title group can backtrack heavily on long malformed lines; surface a timeout as actionable input guidance.
+    private static Match MatchTimelineLine(string line)
+    {
+        try
+        {
+            return TimelineLineRegex().Match(line);
+        }
+        catch (RegexMatchTimeoutException ex)
+        {
+            throw new InvalidOperationException("A Markdown timeline line is too long or malformed to parse. Shorten it or use | HH:mm | HH:mm | Title | rows before approving.", ex);
+        }
+    }
 }
 

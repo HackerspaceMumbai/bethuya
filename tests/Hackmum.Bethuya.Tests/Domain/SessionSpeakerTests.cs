@@ -73,6 +73,26 @@ public sealed class SessionSpeakerTests
     }
 
     [Test]
+    public async Task ReconcileFromMarkdown_LongMalformedTimelineLine_FailsFastWithGuidance()
+    {
+        var agenda = CreatePlanningAgenda();
+        var markdown = "| 09:00 | 10:00 | a" + new string(' ', 200_000) + @"b\";
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        try
+        {
+            PlanningAgendaValidator.ReconcileFromMarkdown(agenda, markdown);
+        }
+        catch (InvalidOperationException ex)
+        {
+            await Assert.That(ex.Message).Contains("too long or malformed");
+        }
+
+        await Assert.That(stopwatch.Elapsed).IsLessThan(TimeSpan.FromSeconds(10));
+        await Assert.That(agenda.Agenda.Blocks[0].Title).IsEqualTo(CreatePlanningAgenda().Agenda.Blocks[0].Title);
+    }
+
+    [Test]
     public async Task Normalize_DuplicateHandles_ReportsSessionIdentity()
     {
         var session = new NormalizedSession("Panel", null,
