@@ -17,7 +17,7 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -97,22 +97,6 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                     b.Property<string>("SourceSessionId")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
-
-                    b.Property<string>("Speaker")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
-
-                    b.Property<string>("SpeakerAvatarUrl")
-                        .HasMaxLength(2048)
-                        .HasColumnType("character varying(2048)");
-
-                    b.Property<string>("SpeakerGitHubHandle")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<string>("SpeakerTwitterHandle")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
 
                     b.Property<TimeOnly>("StartTime")
                         .HasColumnType("time without time zone");
@@ -1843,6 +1827,43 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                         .HasForeignKey("AgendaId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.OwnsMany("Hackmum.Bethuya.Core.Models.SessionSpeaker", "Speakers", b1 =>
+                        {
+                            b1.Property<Guid>("AgendaSessionId");
+
+                            b1.Property<int>("__synthesizedOrdinal")
+                                .ValueGeneratedOnAdd();
+
+                            b1.Property<string>("AvatarUrl")
+                                .HasMaxLength(2048);
+
+                            b1.Property<string>("GitHubHandle")
+                                .HasMaxLength(39)
+                                .HasJsonPropertyName("github");
+
+                            b1.Property<string>("Name")
+                                .IsRequired()
+                                .HasMaxLength(200);
+
+                            b1.Property<string>("Role");
+
+                            b1.Property<string>("TwitterHandle")
+                                .HasMaxLength(100);
+
+                            b1.HasKey("AgendaSessionId", "__synthesizedOrdinal");
+
+                            b1.ToTable("AgendaSessions");
+
+                            b1
+                                .ToJson("Speakers")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("AgendaSessionId");
+                        });
+
+                    b.Navigation("Speakers");
                 });
 
             modelBuilder.Entity("Hackmum.Bethuya.Core.Models.AttendanceProposal", b =>

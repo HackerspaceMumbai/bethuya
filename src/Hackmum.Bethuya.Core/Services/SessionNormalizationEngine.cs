@@ -13,10 +13,19 @@ public static class SessionNormalizationEngine
 
         var title = NormalizeRequired(session.Title, 200, "Session title");
         var description = NormalizeOptional(session.Description, 2000);
-        var speakers = session.Speakers
-            .Select(NormalizeSpeaker)
-            .Where(s => !string.IsNullOrWhiteSpace(s.Name))
-            .ToArray();
+        NormalizedSpeaker[] speakers;
+        try
+        {
+            speakers = session.Speakers
+                .Select(NormalizeSpeaker)
+                .Where(s => !string.IsNullOrWhiteSpace(s.Name))
+                .ToArray();
+            SessionSpeaker.Validate(speakers.Select(s => new SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle }));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new ArgumentException($"Session '{title}' (source ID '{session.SourceSessionId ?? "unknown"}'): {ex.Message}", nameof(session), ex);
+        }
 
         if (session.Duration is not null && session.Duration <= TimeSpan.Zero)
         {

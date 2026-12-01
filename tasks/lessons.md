@@ -16,6 +16,17 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-30] Protect approval from concurrent edits
+- **What happened:** An approval response could replace newer timeline edits, or race with publication of the same draft.
+- **Prevention:** Lock schedule controls during approval, preserve any already-queued edits, and test delayed responses and publication together.
+- Native time inputs can submit seconds even when the API contract requires `HH:mm`; normalize their valid values before building approval blocks and exercise the real browser-to-DTO seam.
+
+## [2026-11-30] Verify co-speaker persistence and actual component APIs
+- **What happened:** The old session model and Sessionize import kept only the first presenter. EF scaffolding initially dropped legacy speaker columns without conversion; component documentation also advertised focus APIs absent from the installed Blueprint version.
+- **Fix:** Persist the full owned speaker collection, explicitly backfill legacy metadata before dropping columns, refuse lossy downgrades, and validate against the installed components with bUnit and Playwright. Compose Blueprint input fields with external ARIA errors and reuse the preloaded focus-selector helper rather than calling an unavailable component method. Clear unmounted editor references when cancelling edits so discarded invalid values cannot block approval.
+- **Prevention:** Inspect migration SQL and execute data-preservation cases on the actual provider. Wait for Blazor hydration markers before browser interactions. Isolated Aspire still uses the backend's explicit 8080 endpoint; use conflict-free, session-owned verification hosts without stopping other checkouts.
+- **Import regression:** SQLite exposed that adding pre-keyed agendas/sessions only through tracked navigation properties could be treated as updates to nonexistent rows. Explicitly register newly imported entities as Added; exercise imports against a relational provider, not only an in-memory store.
+
 ## [2026-11-29] Verify isolated container prerequisites
 - **What happened:** A later isolated Aspire run could not pull PostgreSQL or the container-network image because registry connections from the container runtime were refused. An earlier parallel Release build also failed during Copilot CLI extraction, then passed on retry.
 - **Prevention:** Check the active container runtime and registry connectivity before relying on a fresh browser run; retry transient build failures without changing shared tooling.

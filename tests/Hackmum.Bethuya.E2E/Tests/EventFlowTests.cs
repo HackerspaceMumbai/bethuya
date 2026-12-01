@@ -4,6 +4,62 @@ namespace Hackmum.Bethuya.E2E.Tests;
 [TestClass]
 public class EventFlowTests : BethuyaE2ETest
 {
+    /// <summary>Verifies co-speaker editing, validation and keyboard-operated removal without an AI provider.</summary>
+    [TestMethod]
+    public async Task EventDetail_CoSpeakers_ShouldAddValidateAndRemove()
+    {
+        await GotoWithBudgetAsync("/events/00000000-0000-0000-0000-000000000000");
+        await Page.WaitForFunctionAsync("""
+            () => {
+                const button = document.querySelector("[data-test='add-session-btn'] button");
+                return button && Array.from(button.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+            }
+            """);
+        await Page.Locator("[data-test='add-session-btn'] button").ClickAsync();
+        await Page.Locator("[data-test='new-session-title'] input").FillAsync("Co-presented workshop");
+        var addSpeaker = Page.Locator("[data-test='add-session-speaker'] button");
+        var addSession = Page.Locator("[data-test='new-session-add'] button");
+        ILocator SpeakerName(int index) => Page.Locator("[data-test='session-speaker-name'] input").Nth(index);
+        ILocator SpeakerHandle(int index) => Page.Locator("[data-test='session-speaker-handle'] input").Nth(index);
+        await addSpeaker.ClickAsync();
+        await addSession.ClickAsync();
+        var firstName = SpeakerName(0);
+        await Assertions.Expect(firstName).ToHaveAccessibleNameAsync("Speaker 1 name (required)");
+        await Assertions.Expect(firstName).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(firstName).ToBeFocusedAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("Enter this speaker");
+        await SpeakerName(0).FillAsync("Presenter One");
+        await SpeakerHandle(0).FillAsync("presenter-one");
+        await addSpeaker.ClickAsync();
+        await SpeakerName(1).FillAsync("Presenter Two");
+        await SpeakerHandle(1).FillAsync("Presenter-One");
+        await addSession.ClickAsync();
+        await Assertions.Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("already used");
+        var secondHandle = SpeakerHandle(1);
+        await Assertions.Expect(secondHandle).ToHaveAccessibleNameAsync("Speaker 2 GitHub handle");
+        await Assertions.Expect(secondHandle).ToHaveAttributeAsync("aria-invalid", "true");
+        await Assertions.Expect(secondHandle).ToBeFocusedAsync();
+        await SpeakerHandle(1).FillAsync("presenter-two");
+        var remove = Page.Locator("[data-test='remove-session-speaker'] button").Last;
+        await remove.FocusAsync();
+        await remove.PressAsync("Enter");
+        await Assertions.Expect(Page.Locator("[data-test='session-speaker-row']")).ToHaveCountAsync(1);
+        await addSpeaker.ClickAsync();
+        await SpeakerName(1).FillAsync("Presenter Two");
+        await SpeakerHandle(1).FillAsync("presenter-two");
+        await addSession.ClickAsync();
+        await Assertions.Expect(Page.Locator("[data-test='session-speakers']")).ToContainTextAsync("Presenter One");
+        await Assertions.Expect(Page.Locator("[data-test='session-speakers']")).ToContainTextAsync("Presenter Two");
+        var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
+        if (await personaToggle.IsVisibleAsync() && (await personaToggle.InnerTextAsync()).Contains("Hide", StringComparison.Ordinal))
+        {
+            await personaToggle.ClickAsync();
+        }
+        var output = Environment.GetEnvironmentVariable("BETHUYA_SCREENSHOT_DIR") ?? Path.Join(Environment.CurrentDirectory, "artifacts");
+        Directory.CreateDirectory(output);
+        await Page.ScreenshotAsync(new() { Path = Path.Join(output, "session-co-speakers.png"), FullPage = true });
+    }
+
     /// <summary>Verifies manual event operations and actionable AI errors with cloud integrations disabled.</summary>
     [TestMethod]
     [TestCategory("CloudOff")]

@@ -23,6 +23,20 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-30] Address multiple-speaker PR feedback
+- **Status:** done
+- **Agent/Owner:** Copilot
+- **Description:** Triage and address PR #123 review findings across validation, planning, migration, editing, and archive publication; investigate the failing Build & Test check.
+- **Acceptance:** Actionable feedback has regression coverage and a thread disposition; relevant builds and tests pass, changes are pushed, and remaining blockers are reported without merging.
+- **Completion Evidence:** 711/711 Release TUnit tests, clean Release web build, no pending EF model changes, and targeted Playwright for .NET pass. Isolated browser/API-fixture checks preserve manual co-presented sessions through approval, keep edited lineups on refinement, and lock publication; screenshots retained in session artifacts. Archive snapshot-first projection and stale confirmation regressions are integrated. Final code review findings on legacy roles and extra Markdown columns were fixed; follow-up code review and performance review have no actionable findings. The unrelated CI timeout passed on its one rerun and is tracked in #124; new-head CI remains a GitHub handoff gate.
+
+## [2026-11-30] Support multiple speakers per session
+- **Status:** done
+- **Agent/Owner:** Copilot (needs squad review)
+- **Description:** Replace singular session speakers with validated owned JSON values, migrate legacy data, retain all imported/planner speakers, and support human speaker edits.
+- **Acceptance:** Persistence, legacy parsing, validation and editor regressions pass; affected builds pass; commit without opening a PR.
+- **Completion Evidence:** Debug/Release affected-project builds have zero warnings/errors; 672/672 Release TUnit cases pass. Targeted Playwright for .NET verifies add/remove, duplicate handles, field-level invalid state/error associations and actual keyboard focus; screenshot retained in session artifacts. PostgreSQL fixture verifies legacy metadata conversion, empty lists, reversible single-speaker downgrade and refusal to discard co-presenters. Precommit review finding on cancelled editor references was fixed; narrowed follow-up review is clean and performance review found no meaningful regression. The pre-existing fixed Aspire backend port required session-owned verification hosts on alternate ports, without touching other running checkouts.
+
 ## [2026-11-29] Address optional cloud integration review
 - **Status:** done
 - **Agent/Owner:** Copilot

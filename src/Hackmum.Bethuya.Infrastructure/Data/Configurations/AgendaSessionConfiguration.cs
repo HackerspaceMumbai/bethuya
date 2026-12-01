@@ -14,17 +14,14 @@ internal sealed class AgendaSessionConfiguration : IEntityTypeConfiguration<Agen
             .IsRequired()
             .HasMaxLength(200);
 
-        builder.Property(s => s.Speaker)
-            .HasMaxLength(200);
-
-        builder.Property(s => s.SpeakerGitHubHandle)
-            .HasMaxLength(100);
-
-        builder.Property(s => s.SpeakerTwitterHandle)
-            .HasMaxLength(100);
-
-        builder.Property(s => s.SpeakerAvatarUrl)
-            .HasMaxLength(2048);
+        builder.OwnsMany(s => s.Speakers, speakers =>
+        {
+            speakers.ToJson();
+            speakers.Property(s => s.Name).IsRequired().HasMaxLength(200);
+            speakers.Property(s => s.GitHubHandle).HasMaxLength(39).HasJsonPropertyName("github");
+            speakers.Property(s => s.TwitterHandle).HasMaxLength(100);
+            speakers.Property(s => s.AvatarUrl).HasMaxLength(2048);
+        });
 
         builder.Property(s => s.Description)
             .HasMaxLength(2000);

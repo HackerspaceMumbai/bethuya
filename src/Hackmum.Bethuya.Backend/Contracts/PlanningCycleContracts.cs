@@ -14,10 +14,21 @@ public sealed record GeneratePlannerDraftRequest(
     string? HumanEditedMarkdown = null,
     string? RequestedBy = null);
 
+/// <summary>
+/// Approves a draft. Null <c>SessionSpeakers</c> leave lineups unchanged; supplied entries replace their block's complete lineup, including an empty list.
+/// When <c>Blocks</c> is supplied, each block's <c>Speakers</c> is its complete lineup: an omitted list deserializes as empty and clears that lineup,
+/// unless <c>SessionSpeakers</c> also has an entry for the block, which takes precedence.
+/// A <c>SessionSpeakers</c> entry with a null <c>Role</c> keeps the existing role when its identity (GitHub handle, or name when no handle)
+/// matches exactly one previous and one submitted speaker in that block; otherwise the role stays null.
+/// To clear an existing role through <c>SessionSpeakers</c>, remove that speaker or change its identity; a null <c>Role</c> alone is not a clear signal.
+/// Speakers supplied only through <c>Blocks</c> do not inherit roles; include each role to preserve it.
+/// </summary>
 public sealed record ApprovePlannerDraftRequest(
     Guid DraftId,
     string EditedMarkdown,
-    string ApprovedBy);
+    string ApprovedBy,
+    Dictionary<string, List<SessionSpeaker>>? SessionSpeakers = null,
+    List<PlanningAgendaBlock>? Blocks = null);
 
 public sealed record PublishPlanningCycleRequest(
     Guid DraftId,

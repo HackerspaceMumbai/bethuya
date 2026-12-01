@@ -1,0 +1,140 @@
+@using Hackmum.Bethuya.Core.Models
+@inject Microsoft.JSInterop.IJSRuntime JS
+
+<fieldset class="space-y-3" data-test="session-speaker-editor">
+    <legend class="font-semibold">Session speakers</legend>
+    @for (var i = 0; i < Speakers.Count; i++)
+    {
+        var index = i;
+        var speaker = Speakers[index];
+        var nameId = FieldId(index, "name");
+        var handleId = FieldId(index, "handle");
+        _nameErrors.TryGetValue(index, out var nameError);
+        _handleErrors.TryGetValue(index, out var handleError);
+        <div class="space-y-2" data-test="session-speaker-row">
+            @* BB FormFieldInput cannot accept an external invalid state for cross-row handle validation. *@
+            <div class="form-group" data-test="session-speaker-name">
+                <BbLabel For="@nameId">Speaker @(index + 1) name (required)</BbLabel>
+                <BbInputField TValue="string" Id="@nameId" Required="true" Value="@speaker.Name"
+                              AriaInvalid="@(nameError is not null)" AriaDescribedBy="@(nameError is null ? null : $"{nameId}-error")"
+                              ValueChanged="@(value => Update(index, speaker with { Name = value ?? string.Empty }))" />
+                @if (nameError is not null)
+                {
+                    <p id="@($"{nameId}-error")" role="alert">@nameError</p>
+                }
+            </div>
+            <div class="form-group" data-test="session-speaker-handle">
+                <BbLabel For="@handleId">Speaker @(index + 1) GitHub handle</BbLabel>
+                <BbInputField TValue="string" Id="@handleId" Value="@speaker.GitHubHandle"
+                              AriaInvalid="@(handleError is not null)"
+                              AriaDescribedBy="@(handleError is null ? $"{handleId}-help" : $"{handleId}-error")"
+                              ValueChanged="@(value => Update(index, speaker with { GitHubHandle = string.IsNullOrWhiteSpace(value) ? null : value.Trim() }))" />
+                @if (handleError is not null)
+                {
+                    <p id="@($"{handleId}-error")" role="alert">@handleError</p>
+                }
+                else
+                {
+                    <p id="@($"{handleId}-help")" class="text-sm">Optional username without @@, not a profile URL.</p>
+                }
+            </div>
+            <div data-test="remove-session-speaker">
+                <BbButton Variant="ButtonVariant.Ghost" OnClick="@(() => Remove(index))">
+                    Remove speaker @(index + 1)
+                </BbButton>
+            </div>
+        </div>
+    }
+    <div id="@($"{_id}-add")" data-test="add-session-speaker">
+        <BbButton Variant="ButtonVariant.Outline" OnClick="Add">Add speaker</BbButton>
+    </div>
+</fieldset>
+
+@code {
+    /// <summary>Gets or sets the editable session-local speaker values.</summary>
+    [Parameter, EditorRequired]
+    public List<SessionSpeaker> Speakers { get; set; } = [];
+
+    private readonly string _id = $"speakers-{Guid.NewGuid():N}";
+    private readonly Dictionary<int, string> _nameErrors = [];
+    private readonly Dictionary<int, string> _handleErrors = [];
+    private string? _focusSelector;
+    private bool _submitted;
+
+    private string FieldId(int index, string field) => $"{_id}-{index}-{field}";
+
+    private void Add()
+    {
+        Speakers.Add(new SessionSpeaker { Name = string.Empty });
+        RefreshErrors();
+        _focusSelector = $"#{FieldId(Speakers.Count - 1, "name")}";
+    }
+
+    private void Remove(int index)
+    {
+        Speakers.RemoveAt(index);
+        RefreshErrors();
+        _focusSelector = $"#{_id}-add button";
+    }
+
+    private void Update(int index, SessionSpeaker speaker)
+    {
+        Speakers[index] = speaker;
+        RefreshErrors();
+    }
+
+    private void RefreshErrors()
+    {
+        _nameErrors.Clear();
+        _handleErrors.Clear();
+        if (!_submitted)
+        {
+            return;
+        }
+
+        var handles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < Speakers.Count; i++)
+        {
+            if (SessionSpeaker.GetNameError(Speakers[i].Name) is { } nameError)
+            {
+                _nameErrors[i] = nameError;
+            }
+            if (SessionSpeaker.GetHandleError(Speakers[i].GitHubHandle) is { } handleError)
+            {
+                _handleErrors[i] = handleError;
+            }
+            else if (Speakers[i].GitHubHandle is { } handle && !handles.Add(handle))
+            {
+                _handleErrors[i] = "This GitHub handle is already used by another speaker in this session. Enter a different handle or remove the duplicate speaker.";
+            }
+        }
+    }
+
+    /// <summary>Marks invalid fields, associates their errors, and focuses the first one.</summary>
+    public Task<bool> ValidateAsync()
+    {
+        _submitted = true;
+        RefreshErrors();
+        for (var i = 0; i < Speakers.Count; i++)
+        {
+            if (_nameErrors.ContainsKey(i) || _handleErrors.ContainsKey(i))
+            {
+                _focusSelector = $"#{FieldId(i, _nameErrors.ContainsKey(i) ? "name" : "handle")}";
+                StateHasChanged();
+                return Task.FromResult(false);
+            }
+        }
+        StateHasChanged();
+        return Task.FromResult(true);
+    }
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusSelector is { } selector)
+        {
+            _focusSelector = null;
+            await JS.InvokeVoidAsync("bethuyaEvidenceDrawer.focusSelector", selector);
+        }
+    }
+}
