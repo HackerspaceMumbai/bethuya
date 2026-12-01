@@ -17,7 +17,7 @@ namespace Hackmum.Bethuya.Agents.Implementations;
 public sealed partial class PlannerAgent(IAIRouter router, ILogger<PlannerAgent> logger)
     : AgentBase<PlannerRequest, PlannerResponse>(router, logger)
 {
-    private static readonly JsonSerializerOptions SpeakerJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions _speakerJsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     public override string Name => "Planner";
 
@@ -99,7 +99,7 @@ public sealed partial class PlannerAgent(IAIRouter router, ILogger<PlannerAgent>
                 if (item.TryGetProperty("speakers", out var array))
                 {
                     speakers = JsonSerializer.Deserialize<List<SessionSpeaker>>(array.GetRawText(),
-                        SpeakerJsonOptions)
+                        _speakerJsonOptions)
                         ?? throw new JsonException("speakers must be an array.");
                 }
                 else if (item.TryGetProperty("speaker", out var legacy) && legacy.ValueKind == JsonValueKind.String
@@ -110,7 +110,9 @@ public sealed partial class PlannerAgent(IAIRouter router, ILogger<PlannerAgent>
 
                 var session = new AgendaSession
                 {
-                    Title = item.GetProperty("title").GetString() ?? throw new JsonException("Session title is required."),
+                    Title = item.GetProperty("title").GetString() is { } title && !string.IsNullOrWhiteSpace(title)
+                        ? title.Trim()
+                        : throw new JsonException("Session title is required."),
                     Speakers = speakers,
                     StartTime = TimeOnly.ParseExact(item.GetProperty("startTime").GetString()!, "HH:mm", CultureInfo.InvariantCulture),
                     EndTime = TimeOnly.ParseExact(item.GetProperty("endTime").GetString()!, "HH:mm", CultureInfo.InvariantCulture),

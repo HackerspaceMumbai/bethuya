@@ -35,7 +35,7 @@ public sealed class PlanningCycleWorkflowTests
         await Assert.That(published.AgendaJson.Agenda.Blocks[^1].Speakers.Count).IsEqualTo(2);
         await Assert.That(published.AgendaJson.Agenda.Blocks[0].BlockId).IsEqualTo(blocks[0].BlockId);
         await Assert.That(published.MarkdownAgenda).Contains("New panel");
-        await Assert.That(published.MarkdownAgenda).DoesNotContain("Core Session");
+        await Assert.That(published.MarkdownAgenda).DoesNotContain("Keynote");
         await Assert.That(cycle.ActiveDraft!.HumanDiff!).Contains("manual");
     }
 
@@ -67,6 +67,90 @@ public sealed class PlanningCycleWorkflowTests
             new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda + "\nHost Smith presents the opening.",
                 "tester", new() { ["b1"] = [new() { Name = "Host Smith" }] }));
         await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[0].Speakers[0].Name).IsEqualTo("Host Smith");
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_SpeakerNameShortenedButMarkdownStale_RejectsApproval()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("shorten");
+        var markdown = draft.MarkdownAgenda + "\nHost Smith presents the opening.";
+        await service.ApproveDraftAsync(cycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, markdown, "tester", new() { ["b1"] = [new() { Name = "Host Smith" }] }));
+
+        await Assert.That(async () => await service.ApproveDraftAsync(cycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, markdown, "tester", new() { ["b1"] = [new() { Name = "Host" }] })))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_SpeakerRemovedFromOneOfTwoSessions_Approves()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("two-sessions");
+        var markdown = draft.MarkdownAgenda + "\nSpeaker 1 gives the keynote. Facilitator runs the workshop.";
+        await service.ApproveDraftAsync(cycleId, new ApprovePlannerDraftRequest(draft.DraftId, markdown, "tester",
+            new() { ["b3"] = [new() { Name = "Facilitator" }, new() { Name = "Speaker 1" }] }));
+
+        var cycle = await service.ApproveDraftAsync(cycleId, new ApprovePlannerDraftRequest(draft.DraftId, markdown, "tester",
+            new() { ["b3"] = [new() { Name = "Facilitator" }] }));
+
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[2].Speakers.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_EndBeforeStart_RejectsApproval()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("reversed");
+        var blocks = draft.AgendaJson.Agenda.Blocks;
+        blocks[0].End = "09:00";
+
+        await Assert.That(async () => await service.ApproveDraftAsync(cycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "tester", Blocks: blocks)))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_MarkdownRowRemovedWithoutBlocks_RejectsApproval()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("row-removed");
+        var markdown = draft.MarkdownAgenda.Replace("| 10:00 | 11:00 | Keynote |\n", "", StringComparison.Ordinal);
+
+        await Assert.That(async () => await service.ApproveDraftAsync(cycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, markdown, "tester")))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_BlocksWithOmittedSpeakers_ClearsLineup()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("omitted-speakers");
+        var blocks = draft.AgendaJson.Agenda.Blocks;
+        blocks[1].Speakers = [];
+
+        var cycle = await service.ApproveDraftAsync(cycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "tester", Blocks: blocks));
+
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[1].Speakers).IsEmpty();
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_DuplicateEditedIdentity_DoesNotInheritRole()
+    {
+        var (service, cycleId, draft) = await StartDraftAsync("ambiguous-role");
+
+        var cycle = await service.ApproveDraftAsync(cycleId, new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "tester",
+            new() { ["b1"] = [new() { Name = "Host" }, new() { Name = "Host" }] }));
+
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[0].Speakers.All(s => s.Role is null)).IsTrue();
+    }
+
+    private static async Task<(PlanningCycleService Service, Guid CycleId, PlannerDraftResponse Draft)> StartDraftAsync(string workItemId)
+    {
+        var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest(workItemId));
+        return (service, cycle.CycleId, cycle.ActiveDraft!);
     }
 
     [Test]

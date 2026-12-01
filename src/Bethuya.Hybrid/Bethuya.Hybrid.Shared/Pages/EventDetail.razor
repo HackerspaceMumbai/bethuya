@@ -455,7 +455,9 @@
                     <BbCard Class="mt-5 p-4 border border-border bg-muted/20">
                         <h3 class="mb-3 font-semibold">Add Timeline Block</h3>
                         <div class="space-y-3">
-                            <BbInput @bind-Value="newSession.Title" Placeholder="Session title (required)" />
+                            <div data-test="new-session-title">
+                                <BbInput @bind-Value="newSession.Title" Placeholder="Session title (required)" />
+                            </div>
                             <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
                                 <Bethuya.Hybrid.Shared.Components.SessionSpeakerEditor @ref="newSession.SpeakerEditor" Speakers="newSession.Speakers" />
                                 <BbInput @bind-Value="newSession.Format" Placeholder="Format tag" />
@@ -470,11 +472,13 @@
                             </div>
                             <BbTextarea @bind-Value="newSession.Description" Placeholder="Session description" />
                             <div class="flex gap-2">
-                                <BbButton Variant="ButtonVariant.Default"
-                                          OnClick="AddSession"
-                                          Disabled="@string.IsNullOrWhiteSpace(newSession.Title)">
-                                    Add
-                                </BbButton>
+                                <div data-test="new-session-add">
+                                    <BbButton Variant="ButtonVariant.Default"
+                                              OnClick="AddSession"
+                                              Disabled="@string.IsNullOrWhiteSpace(newSession.Title)">
+                                        Add
+                                    </BbButton>
+                                </div>
                                 <BbButton Variant="ButtonVariant.Ghost"
                                           OnClick="@(() => showAddForm = false)">
                                     Cancel
@@ -1397,13 +1401,7 @@
                 .Select(SessionSnapshot.From)
                 .GroupBy(snapshot => snapshot.StableKey, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-            var speakerOverrides = sessions.Where(session =>
-            {
-                var previous = _activeCycle?.ActiveDraft?.AgendaJson.Agenda.Blocks
-                    .FirstOrDefault(block => block.BlockId == session.BlockId);
-                return previous is not null && SpeakerFingerprint(session.Speakers) != SpeakerFingerprint(previous.Speakers.Select(ToSessionSpeaker));
-            }).GroupBy(session => session.BlockId, StringComparer.Ordinal)
-                .ToDictionary(group => group.Key, group => group.First().Speakers.ToList(), StringComparer.Ordinal);
+            var previousBlocks = _activeCycle?.ActiveDraft?.AgendaJson.Agenda.Blocks;
 
             await Task.Delay(220);
             for (var stepIndex = 0; stepIndex < PlannerReasoningSteps.Length; stepIndex++)
@@ -1421,6 +1419,14 @@
                     Constraints: BuildPlannerConstraints(steeringPrompt),
                     HumanEditedMarkdown: string.IsNullOrWhiteSpace(_plannerMarkdown) ? null : _plannerMarkdown,
                     RequestedBy: "organizer"));
+
+            // Computed after the draft returns so speaker edits saved while drafting are kept.
+            var speakerOverrides = sessions.Where(session =>
+            {
+                var previous = previousBlocks?.FirstOrDefault(block => block.BlockId == session.BlockId);
+                return previous is not null && SpeakerFingerprint(session.Speakers) != SpeakerFingerprint(previous.Speakers.Select(ToSessionSpeaker));
+            }).GroupBy(session => session.BlockId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First().Speakers.ToList(), StringComparer.Ordinal);
 
             ApplyDraftToUi(_activeCycle.ActiveDraft, previousSnapshots, speakerOverrides);
             agendaStatus = ScheduleStatus.ProposedByAgent;
@@ -1566,6 +1572,11 @@
                 || !sessions.Select(SessionSnapshot.From).SequenceEqual(sessionsAtApproval))
             {
                 MergeApprovedTimeline(cycleAtApproval.ActiveDraft, approvedCycle.ActiveDraft, sessionsAtApproval);
+                if (approvedCycle.ActiveDraft is not null
+                    && string.Equals(_plannerMarkdown, markdownAtApproval, StringComparison.Ordinal))
+                {
+                    _plannerMarkdown = approvedCycle.ActiveDraft.HumanEditedMarkdown ?? approvedCycle.ActiveDraft.MarkdownAgenda;
+                }
                 agendaStatus = ScheduleStatus.ApprovedByHuman;
                 statusMessage = "The draft was approved, but newer edits were not included. Review and approve them before publishing.";
                 return;

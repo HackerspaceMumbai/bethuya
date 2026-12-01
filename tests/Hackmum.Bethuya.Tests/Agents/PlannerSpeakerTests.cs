@@ -17,6 +17,7 @@ public sealed class PlannerSpeakerTests
     [Arguments("""{"sessions":[{"title":"Panel","speakers":[{"name":"One","github":"bad_handle"}],"startTime":"09:00","endTime":"10:00"}]}""")]
     [Arguments("""{"sessions":[{"title":"Panel","speakers":[null],"startTime":"09:00","endTime":"10:00"}]}""")]
     [Arguments("""{"sessions":[{"title":"Panel","speakers":[],"startTime":"invalid","endTime":"10:00"}]}""")]
+    [Arguments("""{"sessions":[{"title":"   ","speakers":[],"startTime":"09:00","endTime":"10:00"}]}""")]
     public async Task DraftAsync_InvalidOutput_ThrowsActionablePlannerError(string content)
     {
         var client = Substitute.For<IChatClient>();

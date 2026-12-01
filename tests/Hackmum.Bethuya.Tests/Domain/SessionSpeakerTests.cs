@@ -55,8 +55,12 @@ public sealed class SessionSpeakerTests
         var markdown = PlanningAgendaValidator.ReplaceMarkdownTimeline(agenda, "| 09:00 | 10:00 | Panel |");
         await Assert.That(PlanningAgendaValidator.ValidateMarkdownConsistency(agenda, markdown)).IsEmpty();
         agenda.Agenda.Blocks[0].Title = "Reset";
-        PlanningAgendaValidator.ReconcileFromMarkdown(agenda, markdown.TrimEnd() + " Presenter |");
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            PlanningAgendaValidator.ReconcileFromMarkdown(agenda, markdown.TrimEnd() + " Presenter |"));
 
+        await Assert.That(exception!.Message).Contains("additional columns");
+        await Assert.That(agenda.Agenda.Blocks[0].Title).IsEqualTo("Reset");
+        PlanningAgendaValidator.ReconcileFromMarkdown(agenda, markdown);
         await Assert.That(agenda.Agenda.Blocks[0].Title).IsEqualTo(@"Tools | C:\demos");
     }
 

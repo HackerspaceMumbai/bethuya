@@ -98,6 +98,9 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                     IF EXISTS (SELECT 1 FROM "AgendaSessions" WHERE jsonb_array_length("Speakers") > 1) THEN
                         RAISE EXCEPTION 'Cannot downgrade sessions with multiple speakers without losing data.';
                     END IF;
+                    IF EXISTS (SELECT 1 FROM "AgendaSessions" WHERE COALESCE("Speakers"->0->>'Role', '') <> '') THEN
+                        RAISE EXCEPTION 'Cannot downgrade sessions with speaker roles without losing data.';
+                    END IF;
                 END $$;
                 UPDATE "AgendaSessions" SET
                     "Speaker" = "Speakers"->0->>'Name',

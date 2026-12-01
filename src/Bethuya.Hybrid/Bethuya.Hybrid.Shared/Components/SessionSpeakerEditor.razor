@@ -13,7 +13,7 @@
         _handleErrors.TryGetValue(index, out var handleError);
         <div class="space-y-2" data-test="session-speaker-row">
             @* BB FormFieldInput cannot accept an external invalid state for cross-row handle validation. *@
-            <div class="form-group">
+            <div class="form-group" data-test="session-speaker-name">
                 <BbLabel For="@nameId">Speaker @(index + 1) name (required)</BbLabel>
                 <BbInputField TValue="string" Id="@nameId" Required="true" Value="@speaker.Name"
                               AriaInvalid="@(nameError is not null)" AriaDescribedBy="@(nameError is null ? null : $"{nameId}-error")"
@@ -23,7 +23,7 @@
                     <p id="@($"{nameId}-error")" role="alert">@nameError</p>
                 }
             </div>
-            <div class="form-group">
+            <div class="form-group" data-test="session-speaker-handle">
                 <BbLabel For="@handleId">Speaker @(index + 1) GitHub handle</BbLabel>
                 <BbInputField TValue="string" Id="@handleId" Value="@speaker.GitHubHandle"
                               AriaInvalid="@(handleError is not null)"

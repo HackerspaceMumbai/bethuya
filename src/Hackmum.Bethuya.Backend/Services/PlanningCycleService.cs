@@ -221,13 +221,17 @@ public sealed class PlanningCycleService(BethuyaDbContext db, IAgentInvoker plan
                     ?? throw new InvalidOperationException($"Unknown agenda block '{blockId}'.");
                 SessionSpeaker.Validate(speakers);
                 var previousBlock = previousBlocks.FirstOrDefault(b => b.BlockId == blockId);
+                static bool SameSpeaker(string? handle, string name, string? otherHandle, string otherName) =>
+                    !string.IsNullOrEmpty(handle)
+                        ? string.Equals(otherHandle, handle, StringComparison.OrdinalIgnoreCase)
+                        : string.IsNullOrEmpty(otherHandle) && otherName == name;
+                // Inherit a role only when the speaker identity matches exactly one row on each side.
                 var editedSpeakerRows = speakers.Select(s =>
                 {
                     var matches = previousBlock?.Speakers.Where(previous =>
-                        !string.IsNullOrEmpty(s.GitHubHandle)
-                            ? string.Equals(previous.GitHubHandle, s.GitHubHandle, StringComparison.OrdinalIgnoreCase)
-                            : string.IsNullOrEmpty(previous.GitHubHandle) && previous.Name == s.Name).Take(2).ToList();
-                    return s.Role is null && matches is { Count: 1 } ? s with { Role = matches[0].Role } : s;
+                        SameSpeaker(s.GitHubHandle, s.Name, previous.GitHubHandle, previous.Name)).Take(2).ToList();
+                    var editedMatches = speakers.Count(other => SameSpeaker(s.GitHubHandle, s.Name, other.GitHubHandle, other.Name));
+                    return s.Role is null && matches is { Count: 1 } && editedMatches == 1 ? s with { Role = matches[0].Role } : s;
                 }).ToList();
                 var previousSpeakers = JsonSerializer.Serialize(previousBlock?.Speakers.Select(s => new { s.Name, s.GitHubHandle, s.TwitterHandle, s.AvatarUrl, s.Role }));
                 var editedSpeakers = JsonSerializer.Serialize(editedSpeakerRows.Select(s => new { s.Name, s.GitHubHandle, s.TwitterHandle, s.AvatarUrl, s.Role }));

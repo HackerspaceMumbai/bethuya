@@ -14,7 +14,11 @@ public sealed record GeneratePlannerDraftRequest(
     string? HumanEditedMarkdown = null,
     string? RequestedBy = null);
 
-/// <summary>Approves a draft. Null speakers leave lineups unchanged; supplied block entries replace their complete lineup, including an empty list.</summary>
+/// <summary>
+/// Approves a draft. Null <c>SessionSpeakers</c> leave lineups unchanged; supplied entries replace their block's complete lineup, including an empty list.
+/// When <c>Blocks</c> is supplied, each block's <c>Speakers</c> is its complete lineup: an omitted list deserializes as empty and clears that lineup,
+/// unless <c>SessionSpeakers</c> also has an entry for the block, which takes precedence.
+/// </summary>
 public sealed record ApprovePlannerDraftRequest(
     Guid DraftId,
     string EditedMarkdown,

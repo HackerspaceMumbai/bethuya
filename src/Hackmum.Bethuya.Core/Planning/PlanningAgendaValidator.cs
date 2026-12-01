@@ -129,14 +129,14 @@ public static partial class PlanningAgendaValidator
 
             if (TryParseTime(block.Start, out start) && TryParseTime(block.End, out end))
             {
-                var duration = (end - start).TotalMinutes;
-                if (duration <= 0)
+                // TimeOnly subtraction wraps past midnight, so compare directly: sessions end on the same day.
+                if (end <= start)
                 {
                     errors.Add($"agenda_json block '{block.BlockId}' must have end after start.");
                 }
                 else
                 {
-                    computedDuration += duration;
+                    computedDuration += (end - start).TotalMinutes;
                 }
             }
         }
@@ -160,6 +160,10 @@ public static partial class PlanningAgendaValidator
             {
                 continue;
             }
+            if (!string.IsNullOrWhiteSpace(match.Groups["extra"].Value))
+            {
+                throw new InvalidOperationException("Timeline rows cannot contain additional columns. Move speaker, room or resource details outside the timeline table before approving.");
+            }
 
             timeline.Add((match.Groups["start"].Value, match.Groups["end"].Value,
                 EscapedTableCharacterRegex().Replace(match.Groups["title"].Value.Trim(), "$1")));
@@ -169,8 +173,12 @@ public static partial class PlanningAgendaValidator
         {
             return agenda;
         }
+        if (timeline.Count != agenda.Agenda.Blocks.Count)
+        {
+            throw new InvalidOperationException($"The Markdown timeline has {timeline.Count} rows but the agenda has {agenda.Agenda.Blocks.Count} sessions. Add or remove sessions with the timeline editor before approving.");
+        }
 
-        for (var i = 0; i < agenda.Agenda.Blocks.Count && i < timeline.Count; i++)
+        for (var i = 0; i < timeline.Count; i++)
         {
             agenda.Agenda.Blocks[i].Start = timeline[i].Start;
             agenda.Agenda.Blocks[i].End = timeline[i].End;
@@ -231,33 +239,52 @@ public static partial class PlanningAgendaValidator
             {
                 continue;
             }
-            var referencesLineup = oldSpeakers.Any(s => markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase));
-            // Old names or handles contained in a current one (Alice -> Alice Smith) must not count as stale references.
-            var markdownWithoutCurrent = RemoveCurrentSpeakerReferences(markdown, newSpeakers);
-            if (oldSpeakers.Any(old => !newSpeakers.Any(s => string.Equals(s.Name, old.Name, StringComparison.OrdinalIgnoreCase))
-                    && markdownWithoutCurrent.Contains(old.Name, StringComparison.OrdinalIgnoreCase))
-                || oldSpeakers.Any(old => old.GitHubHandle is { } handle
-                    && !newSpeakers.Any(s => string.Equals(s.GitHubHandle, handle, StringComparison.OrdinalIgnoreCase))
-                    && markdownWithoutCurrent.Contains($"@{handle}", StringComparison.OrdinalIgnoreCase))
-                || (referencesLineup && newSpeakers.Any(s => !markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase))))
+            var referencesLineup = oldSpeakers.Any(s => ContainsReference(markdown, s.Name));
+            // Names still presented in another session cannot be attributed to this session's text, so they are not stale.
+            var otherSessionReferences = edited.Agenda.Blocks
+                .Where(block => block.BlockId != current.BlockId)
+                .SelectMany(block => block.Speakers)
+                .SelectMany(SpeakerReferences)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var currentReferences = newSpeakers.SelectMany(SpeakerReferences).ToList();
+            var removedReferences = oldSpeakers
+                .Where(old => !newSpeakers.Any(s => string.Equals(s.Name, old.Name, StringComparison.OrdinalIgnoreCase)))
+                .Select(old => old.Name)
+                .Concat(oldSpeakers
+                    .Where(old => old.GitHubHandle is not null
+                        && !newSpeakers.Any(s => string.Equals(s.GitHubHandle, old.GitHubHandle, StringComparison.OrdinalIgnoreCase)))
+                    .Select(old => $"@{old.GitHubHandle}"))
+                .Where(reference => !string.IsNullOrWhiteSpace(reference) && !otherSessionReferences.Contains(reference));
+            if (removedReferences.Any(old => ContainsReference(RemoveExtendingReferences(markdown, old, currentReferences), old))
+                || (referencesLineup && newSpeakers.Any(s => !ContainsReference(markdown, s.Name))))
             {
                 throw new InvalidOperationException($"Markdown for session '{current.Title}' describes a different speaker lineup. Update the speaker names and handles in the draft text before approving.");
             }
         }
     }
 
-    private static string RemoveCurrentSpeakerReferences(string markdown, IEnumerable<PlanningAgendaSpeaker> speakers)
+    private static IEnumerable<string> SpeakerReferences(PlanningAgendaSpeaker speaker) =>
+        speaker.GitHubHandle is { } handle ? [speaker.Name, $"@{handle}"] : [speaker.Name];
+
+    // Removes current references that extend the old one (Alice -> Alice Smith) so only the old wording remains detectable.
+    private static string RemoveExtendingReferences(string markdown, string oldReference, IEnumerable<string> currentReferences)
     {
-        var references = speakers
-            .SelectMany(s => s.GitHubHandle is { } handle ? new[] { s.Name, $"@{handle}" } : [s.Name])
-            .Where(reference => !string.IsNullOrWhiteSpace(reference))
-            .OrderByDescending(reference => reference.Length);
-        foreach (var reference in references)
+        foreach (var reference in currentReferences
+            .Where(r => r.Length > oldReference.Length && r.Contains(oldReference, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(r => r.Length))
         {
-            markdown = markdown.Replace(reference, " ", StringComparison.OrdinalIgnoreCase);
+            markdown = ReferenceRegex(reference).Replace(markdown, " ");
         }
         return markdown;
     }
+
+    private static bool ContainsReference(string markdown, string reference) =>
+        !string.IsNullOrWhiteSpace(reference) && ReferenceRegex(reference).IsMatch(markdown);
+
+    // A whole reference is not adjacent to letters, digits, underscores or hyphens, so "Alice" does not match "Alicea".
+    private static Regex ReferenceRegex(string reference) =>
+        new($@"(?<![\p{{L}}\p{{N}}_-]){Regex.Escape(reference)}(?![\p{{L}}\p{{N}}_-])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     public static IReadOnlyList<string> ValidateMarkdownConsistency(PlanningAgendaJson agenda, string markdownAgenda)
     {
