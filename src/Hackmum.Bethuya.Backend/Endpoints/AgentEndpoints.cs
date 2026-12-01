@@ -33,8 +33,16 @@ public static class AgentEndpoints
                 PriorEventsContext: request.PriorEventsContext,
                 RequestedBy: request.RequestedBy);
 
-            var response = await planner.DraftAsync(agentRequest, ct);
-            return Results.Ok(response);
+            try
+            {
+                var response = await planner.DraftAsync(agentRequest, ct);
+                return Results.Ok(response);
+            }
+            catch (InvalidPlannerResponseException ex)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status502BadGateway,
+                    title: "Invalid planner response", detail: ex.Message);
+            }
         });
 
         group.MapPost("/curator/{eventId:guid}", async (

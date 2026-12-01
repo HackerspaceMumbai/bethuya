@@ -14,11 +14,13 @@ public sealed record GeneratePlannerDraftRequest(
     string? HumanEditedMarkdown = null,
     string? RequestedBy = null);
 
+/// <summary>Approves a draft. Null speakers leave lineups unchanged; supplied block entries replace their complete lineup, including an empty list.</summary>
 public sealed record ApprovePlannerDraftRequest(
     Guid DraftId,
     string EditedMarkdown,
     string ApprovedBy,
-    Dictionary<string, List<SessionSpeaker>>? SessionSpeakers = null);
+    Dictionary<string, List<SessionSpeaker>>? SessionSpeakers = null,
+    List<PlanningAgendaBlock>? Blocks = null);
 
 public sealed record PublishPlanningCycleRequest(
     Guid DraftId,

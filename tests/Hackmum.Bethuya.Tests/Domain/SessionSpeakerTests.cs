@@ -2,6 +2,7 @@ using Hackmum.Bethuya.Core.Models;
 using Hackmum.Bethuya.Core.Repositories;
 using Hackmum.Bethuya.Core.Services;
 using Hackmum.Bethuya.Core.Enums;
+using Hackmum.Bethuya.Core.Planning;
 using Hackmum.Bethuya.Backend.Services;
 using Hackmum.Bethuya.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -12,6 +13,86 @@ namespace Hackmum.Bethuya.Tests.Domain;
 
 public sealed class SessionSpeakerTests
 {
+    [Test]
+    public async Task Validate_NullPlanningSpeaker_ReturnsBlockError()
+    {
+        var agenda = CreatePlanningAgenda();
+        agenda.Agenda.Blocks[0].Speakers = [null!];
+
+        var errors = PlanningAgendaValidator.Validate(agenda);
+        await Assert.That(errors.Any(error => error.Contains("block 'b1'", StringComparison.Ordinal)
+            && error.Contains("speaker", StringComparison.OrdinalIgnoreCase))).IsTrue();
+    }
+
+    [Test]
+    public async Task Validate_DuplicateOrEmptyBlockIds_ReturnsErrors()
+    {
+        var agenda = CreatePlanningAgenda();
+        agenda.Agenda.Blocks.Add(new()
+        {
+            BlockId = "b1", Title = "Second", Start = "10:00", End = "11:00",
+            Description = "Session", Format = "talk"
+        });
+        agenda.Agenda.Blocks.Add(new()
+        {
+            BlockId = "", Title = "Third", Start = "11:00", End = "12:00",
+            Description = "Session", Format = "talk"
+        });
+        agenda.Agenda.TotalDurationMinutes = 180;
+
+        var errors = PlanningAgendaValidator.Validate(agenda);
+        await Assert.That(errors.Any(error => error.Contains("duplicate", StringComparison.OrdinalIgnoreCase))).IsTrue();
+        await Assert.That(errors.Any(error => error.Contains("blockId", StringComparison.OrdinalIgnoreCase)
+            && error.Contains("required", StringComparison.OrdinalIgnoreCase))).IsTrue();
+    }
+
+    [Test]
+    public async Task ReplaceMarkdownTimeline_EscapedTitle_RoundTripsWithoutExtraColumns()
+    {
+        var agenda = CreatePlanningAgenda();
+        agenda.Agenda.Blocks[0].Title = @"Tools | C:\demos";
+
+        var markdown = PlanningAgendaValidator.ReplaceMarkdownTimeline(agenda, "| 09:00 | 10:00 | Panel |");
+        await Assert.That(PlanningAgendaValidator.ValidateMarkdownConsistency(agenda, markdown)).IsEmpty();
+        agenda.Agenda.Blocks[0].Title = "Reset";
+        PlanningAgendaValidator.ReconcileFromMarkdown(agenda, markdown.TrimEnd() + " Presenter |");
+
+        await Assert.That(agenda.Agenda.Blocks[0].Title).IsEqualTo(@"Tools | C:\demos");
+    }
+
+    [Test]
+    public async Task ReplaceMarkdownTimeline_AdditionalColumns_RejectsRatherThanDiscardingContent()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            PlanningAgendaValidator.ReplaceMarkdownTimeline(CreatePlanningAgenda(), "| 09:00 | 10:00 | Panel | Alice |"));
+        await Assert.That(exception!.Message).Contains("additional columns");
+    }
+
+    [Test]
+    public async Task Normalize_DuplicateHandles_ReportsSessionIdentity()
+    {
+        var session = new NormalizedSession("Panel", null,
+            [new("One", "same"), new("Two", "Same")], SessionSource.Sessionize, "source-123", null, null);
+
+        var exception = Assert.Throws<ArgumentException>(() => SessionNormalizationEngine.Normalize(session));
+        await Assert.That(exception!.Message).Contains("Panel");
+        await Assert.That(exception.Message).Contains("source-123");
+    }
+
+    private static PlanningAgendaJson CreatePlanningAgenda() => new()
+    {
+        AgendaVersion = "1.0",
+        Event = new() { EventId = "event", Title = "Meetup", Date = "2026-06-30", Timezone = "Asia/Kolkata" },
+        Agenda = new()
+        {
+            TotalDurationMinutes = 60,
+            Blocks = [new() { BlockId = "b1", Title = "Panel", Start = "09:00", End = "10:00", Description = "Session", Format = "talk" }]
+        },
+        Rationale = new(),
+        Risks = new(),
+        NextActions = new()
+    };
+
     [Test]
     public async Task ImportSessionizeAsync_CoPresenters_PersistsEverySpeaker()
     {
@@ -85,7 +166,7 @@ public sealed class SessionSpeakerTests
             Sessions = [new()
             {
                 Title = "Panel",
-                Speakers = [new() { Name = "One", GitHubHandle = "one" }, new() { Name = "Two" }]
+                Speakers = [new() { Name = "One", GitHubHandle = "one", Role = "Host" }, new() { Name = "Two" }]
             }]
         };
         db.Events.Add(evt);
@@ -93,6 +174,7 @@ public sealed class SessionSpeakerTests
         db.ChangeTracker.Clear();
         var session = await db.AgendaSessions.SingleAsync();
         await Assert.That(session.Speakers.Select(s => s.Name)).IsEquivalentTo(["One", "Two"]);
+        await Assert.That(session.Speakers[0].Role).IsEqualTo("Host");
         session.Speakers.RemoveAt(0);
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();

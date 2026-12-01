@@ -34,11 +34,13 @@ public sealed record GeneratePlannerDraftDto(
     string? HumanEditedMarkdown = null,
     string? RequestedBy = null);
 
+/// <summary>Approves a draft. Null speakers leave lineups unchanged; supplied block entries replace their complete lineup, including an empty list.</summary>
 public sealed record ApprovePlannerDraftDto(
     Guid DraftId,
     string EditedMarkdown,
     string ApprovedBy,
-    Dictionary<string, List<Hackmum.Bethuya.Core.Models.SessionSpeaker>>? SessionSpeakers = null);
+    Dictionary<string, List<Hackmum.Bethuya.Core.Models.SessionSpeaker>>? SessionSpeakers = null,
+    List<PlanningAgendaBlockDto>? Blocks = null);
 
 public sealed record PublishPlanningCycleDto(
     Guid DraftId,
@@ -120,6 +122,10 @@ public sealed class PlanningAgendaSpeakerDto
     /// <summary>Gets or sets the optional GitHub username.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("github")]
     public string? GitHubHandle { get; set; }
+    /// <summary>Gets or sets the imported Twitter username, when available.</summary>
+    public string? TwitterHandle { get; set; }
+    /// <summary>Gets or sets the imported avatar URL, when available.</summary>
+    public string? AvatarUrl { get; set; }
     public string? Role { get; set; }
 }
 

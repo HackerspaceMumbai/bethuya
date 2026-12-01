@@ -60,6 +60,10 @@ public sealed class PlanningAgendaSpeaker
     /// <summary>Gets or sets the optional GitHub username.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("github")]
     public string? GitHubHandle { get; set; }
+    /// <summary>Gets or sets the imported Twitter username, when available.</summary>
+    public string? TwitterHandle { get; set; }
+    /// <summary>Gets or sets the imported avatar URL, when available.</summary>
+    public string? AvatarUrl { get; set; }
     public string? Role { get; set; }
 }
 

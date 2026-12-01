@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-11-30] Address multiple-speaker PR feedback
+- **Status:** done
+- **Agent/Owner:** Copilot
+- **Description:** Triage and address PR #123 review findings across validation, planning, migration, editing, and archive publication; investigate the failing Build & Test check.
+- **Acceptance:** Actionable feedback has regression coverage and a thread disposition; relevant builds and tests pass, changes are pushed, and remaining blockers are reported without merging.
+- **Completion Evidence:** 711/711 Release TUnit tests, clean Release web build, no pending EF model changes, and targeted Playwright for .NET pass. Isolated browser/API-fixture checks preserve manual co-presented sessions through approval, keep edited lineups on refinement, and lock publication; screenshots retained in session artifacts. Archive snapshot-first projection and stale confirmation regressions are integrated. Final code review findings on legacy roles and extra Markdown columns were fixed; follow-up code review and performance review have no actionable findings. The unrelated CI timeout passed on its one rerun and is tracked in #124; new-head CI remains a GitHub handoff gate.
+
 ## [2026-11-30] Support multiple speakers per session
 - **Status:** done
 - **Agent/Owner:** Copilot (needs squad review)

@@ -14,7 +14,7 @@ namespace Hackmum.Bethuya.Agents.Implementations;
 /// Planner Agent — drafts agendas, timings, and speaker suggestions.
 /// Uses Azure OpenAI (non-sensitive content).
 /// </summary>
-public sealed class PlannerAgent(IAIRouter router, ILogger<PlannerAgent> logger)
+public sealed partial class PlannerAgent(IAIRouter router, ILogger<PlannerAgent> logger)
     : AgentBase<PlannerRequest, PlannerResponse>(router, logger)
 {
     private static readonly JsonSerializerOptions SpeakerJsonOptions = new() { PropertyNameCaseInsensitive = true };
@@ -64,7 +64,32 @@ public sealed class PlannerAgent(IAIRouter router, ILogger<PlannerAgent> logger)
 
     protected override PlannerResponse ParseResponse(ChatResponse response, PlannerRequest request)
     {
-        var content = response.Text ?? "";
+        try
+        {
+            return ParsePlannerResponse(response, request);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or ArgumentException or InvalidOperationException)
+        {
+            LogInvalidAgenda(logger, ex);
+            throw new InvalidPlannerResponseException(
+                "The planner returned an invalid schedule. Retry drafting; if this persists, check the planner integration. Sessions require titles, HH:mm times with end after start, and valid speaker names and GitHub handles.", ex);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Planner returned an invalid agenda")]
+    private static partial void LogInvalidAgenda(ILogger logger, Exception exception);
+
+    private PlannerResponse ParsePlannerResponse(ChatResponse response, PlannerRequest request)
+    {
+        var content = (response.Text ?? "").Trim();
+        if (content.StartsWith("```", StringComparison.Ordinal) && content.EndsWith("```", StringComparison.Ordinal))
+        {
+            var firstNewline = content.IndexOf('\n');
+            if (firstNewline >= 0)
+            {
+                content = content[(firstNewline + 1)..^3].Trim();
+            }
+        }
 
         using var document = JsonDocument.Parse(content);
         var parsedSessions = document.RootElement.GetProperty("sessions").EnumerateArray()

@@ -21,7 +21,7 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                 BEGIN
                     IF EXISTS (
                         SELECT 1 FROM "AgendaSessions"
-                        WHERE (NULLIF(btrim("Speaker"), '') IS NULL AND
+                        WHERE (NULLIF(btrim("Speaker", U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'), '') IS NULL AND
                                (NULLIF(btrim("SpeakerGitHubHandle"), '') IS NOT NULL OR
                                 NULLIF(btrim("SpeakerTwitterHandle"), '') IS NOT NULL OR
                                 NULLIF(btrim("SpeakerAvatarUrl"), '') IS NOT NULL))
@@ -34,7 +34,7 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                 END $$;
                 UPDATE "AgendaSessions"
                 SET "Speakers" = CASE
-                    WHEN NULLIF(btrim("Speaker"), '') IS NULL THEN '[]'::jsonb
+                    WHEN NULLIF(btrim("Speaker", U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'), '') IS NULL THEN '[]'::jsonb
                     ELSE jsonb_build_array(jsonb_build_object(
                         'Name', "Speaker",
                         'github', NULLIF(ltrim(btrim("SpeakerGitHubHandle"), '@'), ''),

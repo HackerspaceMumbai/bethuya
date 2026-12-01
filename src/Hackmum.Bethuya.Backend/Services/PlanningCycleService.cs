@@ -183,7 +183,36 @@ public sealed class PlanningCycleService(BethuyaDbContext db, IAgentInvoker plan
         var agendaJson = JsonSerializer.Deserialize<PlanningAgendaJson>(draft.AgendaJson)
             ?? throw new InvalidOperationException("Stored agenda_json is invalid and cannot be approved.");
 
-        var reconciled = PlanningAgendaValidator.ReconcileFromMarkdown(agendaJson, request.EditedMarkdown);
+        var previousBlocks = JsonSerializer.Deserialize<PlanningAgendaJson>(draft.AgendaJson)!.Agenda.Blocks;
+        var editedMarkdown = request.EditedMarkdown;
+        if (request.Blocks is not null)
+        {
+            agendaJson.Agenda.Blocks = request.Blocks;
+            agendaJson.Agenda.TotalDurationMinutes = request.Blocks.Sum(block =>
+                block is not null
+                && TimeOnly.TryParseExact(block.Start, "HH:mm", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var start)
+                && TimeOnly.TryParseExact(block.End, "HH:mm", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var end) ? (end - start).TotalMinutes : 0);
+            var blockErrors = PlanningAgendaValidator.Validate(agendaJson);
+            if (blockErrors.Count > 0)
+            {
+                throw new InvalidOperationException($"Edited timeline is invalid: {string.Join("; ", blockErrors)}");
+            }
+        }
+        var timelineChanges = request.Blocks is not null &&
+            !previousBlocks.Select(b => new { b.BlockId, b.Start, b.End, b.Title, b.Description, b.Format })
+                .SequenceEqual(request.Blocks.Select(b => new { b.BlockId, b.Start, b.End, b.Title, b.Description, b.Format }));
+        if (timelineChanges)
+        {
+            if (!string.Equals(editedMarkdown, draft.MarkdownAgenda, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException("The timeline and Markdown were both edited. Approve one set of edits before editing the other.");
+            }
+            editedMarkdown = PlanningAgendaValidator.ReplaceMarkdownTimeline(agendaJson, editedMarkdown);
+        }
+        var reconciled = PlanningAgendaValidator.ReconcileFromMarkdown(agendaJson, editedMarkdown);
+        var speakerChanges = new List<string>();
         if (request.SessionSpeakers is not null)
         {
             foreach (var (blockId, speakers) in request.SessionSpeakers)
@@ -191,11 +220,28 @@ public sealed class PlanningCycleService(BethuyaDbContext db, IAgentInvoker plan
                 var block = reconciled.Agenda.Blocks.SingleOrDefault(b => b.BlockId == blockId)
                     ?? throw new InvalidOperationException($"Unknown agenda block '{blockId}'.");
                 SessionSpeaker.Validate(speakers);
-                block.Speakers = speakers.Select(s => new PlanningAgendaSpeaker
+                var previousBlock = previousBlocks.FirstOrDefault(b => b.BlockId == blockId);
+                var editedSpeakerRows = speakers.Select(s =>
+                {
+                    var matches = previousBlock?.Speakers.Where(previous =>
+                        !string.IsNullOrEmpty(s.GitHubHandle)
+                            ? string.Equals(previous.GitHubHandle, s.GitHubHandle, StringComparison.OrdinalIgnoreCase)
+                            : string.IsNullOrEmpty(previous.GitHubHandle) && previous.Name == s.Name).Take(2).ToList();
+                    return s.Role is null && matches is { Count: 1 } ? s with { Role = matches[0].Role } : s;
+                }).ToList();
+                var previousSpeakers = JsonSerializer.Serialize(previousBlock?.Speakers.Select(s => new { s.Name, s.GitHubHandle, s.TwitterHandle, s.AvatarUrl, s.Role }));
+                var editedSpeakers = JsonSerializer.Serialize(editedSpeakerRows.Select(s => new { s.Name, s.GitHubHandle, s.TwitterHandle, s.AvatarUrl, s.Role }));
+                if (!string.Equals(previousSpeakers, editedSpeakers, StringComparison.Ordinal))
+                {
+                    speakerChanges.Add($"Block '{blockId}' speakers: {previousSpeakers} -> {editedSpeakers}");
+                }
+                block.Speakers = editedSpeakerRows.Select(s => new PlanningAgendaSpeaker
                 {
                     Name = s.Name,
                     GitHubHandle = s.GitHubHandle,
-                    Role = block.Speakers.FirstOrDefault(old => old.Name == s.Name)?.Role
+                    TwitterHandle = s.TwitterHandle,
+                    AvatarUrl = s.AvatarUrl,
+                    Role = s.Role
                 }).ToList();
             }
         }
@@ -205,17 +251,45 @@ public sealed class PlanningCycleService(BethuyaDbContext db, IAgentInvoker plan
             throw new InvalidOperationException($"Edited markdown could not be reconciled to valid agenda_json: {string.Join("; ", validationErrors)}");
         }
 
-        var consistencyErrors = PlanningAgendaValidator.ValidateMarkdownConsistency(reconciled, request.EditedMarkdown);
+        PlanningAgendaValidator.ValidateSpeakerEditsInMarkdown(previousBlocks, reconciled, editedMarkdown);
+        var consistencyErrors = PlanningAgendaValidator.ValidateMarkdownConsistency(reconciled, editedMarkdown);
         if (consistencyErrors.Count > 0)
         {
             throw new InvalidOperationException($"Edited markdown is inconsistent with agenda_json: {string.Join("; ", consistencyErrors)}");
         }
 
         var previousMarkdown = draft.MarkdownAgenda;
-        draft.MarkdownAgenda = request.EditedMarkdown;
+        draft.MarkdownAgenda = editedMarkdown;
         draft.AgendaJson = JsonSerializer.Serialize(reconciled);
-        draft.HumanEditedMarkdown = request.EditedMarkdown;
-        draft.HumanDiff = BuildLineDiffSummary(previousMarkdown, request.EditedMarkdown);
+        draft.HumanEditedMarkdown = editedMarkdown;
+        if (request.Blocks is not null
+            && !string.Equals(JsonSerializer.Serialize(previousBlocks), JsonSerializer.Serialize(reconciled.Agenda.Blocks), StringComparison.Ordinal))
+        {
+            speakerChanges.Add($"Timeline blocks: {JsonSerializer.Serialize(previousBlocks)} -> {JsonSerializer.Serialize(reconciled.Agenda.Blocks)}");
+        }
+        var currentDiff = string.Join(Environment.NewLine,
+            new[] { $"Approved by {request.ApprovedBy}", BuildLineDiffSummary(previousMarkdown, editedMarkdown) }.Concat(speakerChanges));
+        var previousDiff = draft.HumanDiff;
+        if (!string.IsNullOrEmpty(previousDiff)
+            && !previousDiff.StartsWith("Approved by ", StringComparison.Ordinal)
+            && !string.IsNullOrWhiteSpace(draft.ApprovalDecision))
+        {
+            previousDiff = string.Join(Environment.NewLine, draft.ApprovalDecision, previousDiff);
+        }
+        if (string.IsNullOrEmpty(previousDiff))
+        {
+            draft.HumanDiff = currentDiff;
+        }
+        else if (!string.Equals(previousMarkdown, editedMarkdown, StringComparison.Ordinal)
+            || speakerChanges.Count > 0
+            || !string.Equals(draft.ApprovalDecision, $"Approved by {request.ApprovedBy}", StringComparison.Ordinal))
+        {
+            draft.HumanDiff = string.Join(Environment.NewLine, previousDiff, currentDiff);
+        }
+        else
+        {
+            draft.HumanDiff = previousDiff;
+        }
         draft.IsApproved = true;
         draft.ApprovalDecision = $"Approved by {request.ApprovedBy}";
         draft.UpdatedAt = DateTimeOffset.UtcNow;

@@ -14,6 +14,102 @@ namespace Hackmum.Bethuya.Tests.Workflows;
 public sealed class PlanningCycleWorkflowTests
 {
     [Test]
+    public async Task ApproveDraftAsync_ManualBlocks_PersistsTimelineAndSpeakers()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("manual"));
+        var draft = cycle.ActiveDraft!;
+        var blocks = draft.AgendaJson.Agenda.Blocks;
+        blocks.RemoveAt(1);
+        blocks.Reverse();
+        blocks.Add(new() { BlockId = "manual", Title = "New panel", Description = "Panel", Format = "panel",
+            Start = "12:00", End = "12:30", Speakers = [new() { Name = "One" }, new() { Name = "Two" }] });
+
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
+            draft.DraftId, draft.MarkdownAgenda, "tester", Blocks: blocks));
+        var published = await service.PublishAsync(cycle.CycleId, new PublishPlanningCycleRequest(draft.DraftId, "tester"));
+
+        await Assert.That(published.AgendaJson.Agenda.Blocks[^1].Speakers.Count).IsEqualTo(2);
+        await Assert.That(published.AgendaJson.Agenda.Blocks[0].BlockId).IsEqualTo(blocks[0].BlockId);
+        await Assert.That(published.MarkdownAgenda).Contains("New panel");
+        await Assert.That(published.MarkdownAgenda).DoesNotContain("Core Session");
+        await Assert.That(cycle.ActiveDraft!.HumanDiff!).Contains("manual");
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_ContradictorySpeakerMarkdown_RejectsApproval()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("contradiction"));
+        var draft = cycle.ActiveDraft!;
+        await Assert.That(async () => await service.ApproveDraftAsync(cycle.CycleId,
+            new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda + "\nHost presents the opening.",
+                "tester", new() { ["b1"] = [new() { Name = "Replacement" }] })))
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_SameNamedSpeakers_PreservesRolesWithRows()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("roles"));
+        var draft = cycle.ActiveDraft!;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
+            draft.DraftId, draft.MarkdownAgenda, "tester", new()
+            {
+                ["b1"] = [new() { Name = "Same", GitHubHandle = "one", Role = "Host" },
+                    new() { Name = "Corrected name", GitHubHandle = "two", Role = "Panelist" }]
+            }));
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[0].Speakers[0].Role).IsEqualTo("Host");
+        await Assert.That(cycle.ActiveDraft.AgendaJson.Agenda.Blocks[0].Speakers[1].Role).IsEqualTo("Panelist");
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_LegacySpeakerPayload_PreservesRole()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("legacy-role"));
+        var draft = cycle.ActiveDraft!;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
+            draft.DraftId, draft.MarkdownAgenda, "tester", new() { ["b1"] = [new() { Name = "Host" }] }));
+
+        await Assert.That(cycle.ActiveDraft!.AgendaJson.Agenda.Blocks[0].Speakers[0].Role).IsEqualTo("host");
+    }
+
+    [Test]
+    public async Task ApproveDraftAsync_LegacyApproval_PreservesPreviousApprover()
+    {
+        await using var db = CreateDbContext();
+        var evt = await SeedEventAsync(db);
+        var service = new PlanningCycleService(db, new FakeAgentInvoker());
+        var cycle = await service.StartCycleAsync(evt.Id, new StartPlanningCycleRequest());
+        cycle = await service.GenerateDraftAsync(cycle.CycleId, new GeneratePlannerDraftRequest("legacy-audit"));
+        var draft = cycle.ActiveDraft!;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "first"));
+        var storedDraft = await db.PlannerDrafts.SingleAsync(d => d.Id == draft.DraftId);
+        storedDraft.HumanDiff = "Markdown changes: +1 / -0 lines.";
+        storedDraft.ApprovalDecision = "Approved by first";
+        await db.SaveChangesAsync();
+
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(draft.DraftId, draft.MarkdownAgenda, "second"));
+
+        await Assert.That(cycle.ActiveDraft!.HumanDiff!).Contains("Approved by first");
+        await Assert.That(cycle.ActiveDraft.HumanDiff!).Contains("Approved by second");
+    }
+
+    [Test]
     public async Task ApproveDraftAsync_DuplicateHandles_RejectsWithoutPersisting()
     {
         await using var db = CreateDbContext();
@@ -42,10 +138,22 @@ public sealed class PlanningCycleWorkflowTests
         var blockId = draft.AgendaJson.Agenda.Blocks[0].BlockId;
         cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
             draft.DraftId, draft.MarkdownAgenda, "tester",
-            new() { [blockId] = [new() { Name = "One", GitHubHandle = "one" }, new() { Name = "Two", GitHubHandle = "two" }] }));
+            new() { [blockId] = [new() { Name = "One", GitHubHandle = "one", TwitterHandle = "one-social", AvatarUrl = "https://example.test/one.png" }, new() { Name = "Two", GitHubHandle = "two" }] }));
+        await Assert.That(cycle.ActiveDraft!.HumanDiff!).Contains("Host");
+        await Assert.That(cycle.ActiveDraft.HumanDiff!).Contains("One");
+        await Assert.That(cycle.ActiveDraft.HumanDiff!).Contains("two");
+        await Assert.That(cycle.ActiveDraft.HumanDiff!).Contains("tester");
+        var firstApprovalDiff = cycle.ActiveDraft.HumanDiff;
+        cycle = await service.ApproveDraftAsync(cycle.CycleId, new ApprovePlannerDraftRequest(
+            draft.DraftId, draft.MarkdownAgenda, "tester",
+            new() { [blockId] = [new() { Name = "One", GitHubHandle = "one", TwitterHandle = "one-social", AvatarUrl = "https://example.test/one.png" }, new() { Name = "Two", GitHubHandle = "two" }] }));
+        await Assert.That(cycle.ActiveDraft!.HumanDiff!).Contains(firstApprovalDiff!);
         var published = await service.PublishAsync(cycle.CycleId, new PublishPlanningCycleRequest(draft.DraftId, "tester"));
         string?[] expectedHandles = ["one", "two"];
         await Assert.That(published.AgendaJson.Agenda.Blocks[0].Speakers.Select(s => s.GitHubHandle)).IsEquivalentTo(expectedHandles);
+        var firstSpeaker = published.AgendaJson.Agenda.Blocks[0].Speakers[0];
+        await Assert.That(firstSpeaker.TwitterHandle).IsEqualTo("one-social");
+        await Assert.That(firstSpeaker.AvatarUrl).IsEqualTo("https://example.test/one.png");
     }
 
     [Test]

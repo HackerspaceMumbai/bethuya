@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Hackmum.Bethuya.Core.Enums;
 using Hackmum.Bethuya.Core.Models;
@@ -145,7 +147,8 @@ public sealed partial class EventLifecycleOrchestrator(
         EnsurePublicLifecycle(evt);
         var folderPath = evt.ArchiveFolderPath ?? CreateArchiveFolderPath(evt);
         await EnsureArchivePathAvailableAsync(evt, folderPath, ct);
-        var request = CreatePublicationRequest(evt, folderPath);
+        var artifact = await CreatePublicationArtifactAsync(evt, folderPath, ct);
+        var request = CreatePublicationRequest(evt, artifact);
         var preview = await gitHubEventRepository.PreviewEventAsync(request, ct);
         return new(eventId, preview);
     }
@@ -162,9 +165,9 @@ public sealed partial class EventLifecycleOrchestrator(
         EnsurePublicLifecycle(evt);
         var folderPath = evt.ArchiveFolderPath ?? CreateArchiveFolderPath(evt);
         await EnsureArchivePathAvailableAsync(evt, folderPath, ct);
-        var artifact = CreatePublicationArtifact(evt, folderPath);
+        var artifact = await CreatePublicationArtifactAsync(evt, folderPath, ct);
         var preview = await gitHubEventRepository.PreviewEventAsync(
-            CreatePublicationRequest(evt, folderPath, artifact),
+            CreatePublicationRequest(evt, artifact),
             ct);
         if (!string.Equals(preview.PreviewToken, previewToken, StringComparison.Ordinal))
         {
@@ -191,7 +194,7 @@ public sealed partial class EventLifecycleOrchestrator(
                 .SingleAsync(current => current.Id == eventId, ct);
             EnsurePublicLifecycle(currentEvent);
             var currentFolderPath = currentEvent.ArchiveFolderPath ?? CreateArchiveFolderPath(currentEvent);
-            var currentArtifact = CreatePublicationArtifact(currentEvent, currentFolderPath);
+            var currentArtifact = await CreatePublicationArtifactAsync(currentEvent, currentFolderPath, ct);
             var currentProjectionKey = CreateIdempotencyKey(
                 Hackmum.Bethuya.Core.ValueObjects.EventId.From(currentEvent.Id), currentArtifact);
             if (!string.Equals(currentFolderPath, folderPath, StringComparison.Ordinal)
@@ -247,8 +250,9 @@ public sealed partial class EventLifecycleOrchestrator(
         var entry = await gitHubEventRepository.GetArchiveEntryAsync(folderPath, ct)
             ?? throw new InvalidOperationException("No archive entry exists at the specified path.");
         ValidateAdoptionIdentity(evt, entry);
+        var artifact = await CreatePublicationArtifactAsync(evt, folderPath, ct);
         var preview = await gitHubEventRepository.PreviewEventWithEntryAsync(
-            CreatePublicationRequest(evt, folderPath),
+            CreatePublicationRequest(evt, artifact),
             entry,
             ct);
         return new(eventId, preview);
@@ -269,8 +273,9 @@ public sealed partial class EventLifecycleOrchestrator(
         var entry = await gitHubEventRepository.GetArchiveEntryAsync(folderPath, ct)
             ?? throw new InvalidOperationException("No archive entry exists at the specified path.");
         ValidateAdoptionIdentity(evt, entry);
+        var artifact = await CreatePublicationArtifactAsync(evt, folderPath, ct);
         var preview = await gitHubEventRepository.PreviewEventWithEntryAsync(
-            CreatePublicationRequest(evt, folderPath),
+            CreatePublicationRequest(evt, artifact),
             entry,
             ct);
         if (!string.Equals(preview.PreviewToken, previewToken, StringComparison.Ordinal))
@@ -278,14 +283,46 @@ public sealed partial class EventLifecycleOrchestrator(
             throw new InvalidOperationException("The archive changed after preview. Review a new preview before confirming adoption.");
         }
 
-        var adoptedAt = evt.ArchiveAdoptedAt ?? DateTimeOffset.UtcNow;
-        evt.ArchiveFolderPath = folderPath;
-        evt.ArchiveAdoptedBy ??= actor;
-        evt.ArchiveAdoptedAt = adoptedAt;
-        evt.ArchiveSourceReadmeSha = entry.ReadmeSha;
-        evt.ArchiveSourceMetadataSha = entry.MetadataSha;
-        await dbContext.SaveChangesAsync(ct);
-        return new(eventId, folderPath, evt.ArchiveAdoptedBy, adoptedAt);
+        var strategy = dbContext.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await dbContext.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, ct);
+            var currentEvent = await dbContext.Events.AsNoTracking()
+                .Include(current => current.Agenda)
+                .ThenInclude(agenda => agenda!.Sessions)
+                .SingleAsync(current => current.Id == eventId, ct);
+            EnsurePublicLifecycle(currentEvent);
+            ValidateArchiveFolderPath(currentEvent, folderPath);
+            await EnsureArchivePathAvailableAsync(currentEvent, folderPath, ct);
+            ValidateAdoptionIdentity(currentEvent, entry);
+
+            var currentArtifact = await CreatePublicationArtifactAsync(currentEvent, folderPath, ct);
+            if (!string.Equals(
+                    CreateIdempotencyKey(Hackmum.Bethuya.Core.ValueObjects.EventId.From(currentEvent.Id), currentArtifact),
+                    CreateIdempotencyKey(Hackmum.Bethuya.Core.ValueObjects.EventId.From(evt.Id), artifact),
+                    StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "The event projection changed while adoption was being confirmed. Review a new preview before confirming adoption.");
+            }
+
+            await dbContext.Entry(evt).ReloadAsync(ct);
+            evt.ArchiveFolderPath = folderPath;
+            evt.ArchiveAdoptedBy ??= actor;
+            evt.ArchiveAdoptedAt ??= DateTimeOffset.UtcNow;
+            evt.ArchiveSourceReadmeSha = entry.ReadmeSha;
+            evt.ArchiveSourceMetadataSha = entry.MetadataSha;
+            await dbContext.SaveChangesAsync(ct);
+
+            await transaction.CommitAsync(ct);
+        });
+
+        return new(
+            eventId,
+            folderPath,
+            evt.ArchiveAdoptedBy ?? throw new InvalidOperationException("Archive adoption did not record an actor."),
+            evt.ArchiveAdoptedAt ?? throw new InvalidOperationException("Archive adoption did not record a confirmation time."));
     }
 
     public async Task<EventArchivePullRequestStatus> RefreshArchivePublicationStatusAsync(
@@ -344,14 +381,87 @@ public sealed partial class EventLifecycleOrchestrator(
             .FirstOrDefaultAsync(e => e.Id == eventId, ct)
             ?? throw new KeyNotFoundException($"Event {eventId} was not found.");
 
-    private static EventPublicationArtifact CreatePublicationArtifact(Event evt, string folderPath)
+    private async Task<EventPublicationArtifact> CreatePublicationArtifactAsync(
+        Event evt,
+        string folderPath,
+        CancellationToken ct)
     {
         var folderSlug = Path.GetFileName(folderPath);
-        var sessions = evt.Agenda?.Sessions.OrderBy(s => s.Order).ToArray() ?? [];
+        var sessions = await LoadArchiveSessionsAsync(evt, ct);
         var readme = CreateReadme(evt, sessions);
-        var metadata = CreateMetadataYaml(evt, sessions, folderSlug);
+        var metadata = CreateMetadataYaml(evt, sessions.Length, folderSlug);
 
         return new EventPublicationArtifact(folderPath, readme, metadata);
+    }
+
+    private async Task<ArchiveAgendaSession[]> LoadArchiveSessionsAsync(Event evt, CancellationToken ct)
+    {
+        // SQLite cannot order DateTimeOffset values, so compare only snapshot identities and timestamps locally.
+        var snapshots = await dbContext.PublishedScheduleSnapshots
+            .Where(snapshot => snapshot.EventId == evt.Id)
+            .Select(snapshot => new { snapshot.Id, snapshot.PublishedAt })
+            .ToArrayAsync(ct);
+        var latest = snapshots.MaxBy(snapshot => (snapshot.PublishedAt, snapshot.Id));
+        if (latest is null)
+        {
+            return evt.Agenda?.Sessions
+                .OrderBy(session => session.Order)
+                .Select(session => new ArchiveAgendaSession(
+                    session.StartTime,
+                    session.EndTime,
+                    session.Title,
+                    session.Speakers.Select(speaker => speaker.Name).ToArray()))
+                .ToArray() ?? [];
+        }
+
+        var agendaJson = await dbContext.PublishedScheduleSnapshots
+            .Where(snapshot => snapshot.Id == latest.Id)
+            .Select(snapshot => snapshot.AgendaJson)
+            .SingleAsync(ct);
+        return ReadPublishedAgenda(agendaJson);
+    }
+
+    private static ArchiveAgendaSession[] ReadPublishedAgenda(string agendaJson)
+    {
+        const string invalidSchedule = "The published schedule is invalid and cannot be used for archive publication.";
+        PlanningAgendaJson? agenda;
+        try
+        {
+            agenda = JsonSerializer.Deserialize<PlanningAgendaJson>(agendaJson);
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidOperationException(invalidSchedule, exception);
+        }
+
+        if (agenda?.Agenda?.Blocks is not { Count: > 0 } blocks)
+        {
+            throw new InvalidOperationException(invalidSchedule);
+        }
+
+        var sessions = new ArchiveAgendaSession[blocks.Count];
+        for (var index = 0; index < blocks.Count; index++)
+        {
+            var block = blocks[index];
+            if (block is null
+                || string.IsNullOrWhiteSpace(block.Title)
+                || !TimeOnly.TryParseExact(block.Start, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+                || !TimeOnly.TryParseExact(block.End, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
+                || end <= start
+                || block.Speakers is null
+                || block.Speakers.Any(speaker => speaker is null || string.IsNullOrWhiteSpace(speaker.Name)))
+            {
+                throw new InvalidOperationException(invalidSchedule);
+            }
+
+            sessions[index] = new ArchiveAgendaSession(
+                start,
+                end,
+                block.Title,
+                block.Speakers.Select(speaker => speaker.Name).ToArray());
+        }
+
+        return sessions;
     }
 
     private static string CreateArchiveFolderPath(Event evt)
@@ -364,10 +474,8 @@ public sealed partial class EventLifecycleOrchestrator(
 
     private static EventPublicationRequest CreatePublicationRequest(
         Event evt,
-        string folderPath,
-        EventPublicationArtifact? artifact = null)
+        EventPublicationArtifact artifact)
     {
-        artifact ??= CreatePublicationArtifact(evt, folderPath);
         return new(
             Hackmum.Bethuya.Core.ValueObjects.EventId.From(evt.Id),
             evt.Title,
@@ -377,7 +485,7 @@ public sealed partial class EventLifecycleOrchestrator(
             CreateIdempotencyKey(Hackmum.Bethuya.Core.ValueObjects.EventId.From(evt.Id), artifact));
     }
 
-    private static string CreateMetadataYaml(Event evt, AgendaSession[] sessions, string slug)
+    private static string CreateMetadataYaml(Event evt, int sessionCount, string slug)
     {
         var localStart = ToAsiaKolkata(evt.StartDate);
         var builder = new StringBuilder()
@@ -392,7 +500,7 @@ public sealed partial class EventLifecycleOrchestrator(
             .Append("venue: ").AppendLine(YamlString(evt.Location ?? "TBD"))
             .AppendLine("website: https://hackmum.in")
             .AppendLine("eventPage: https://hackmum.in/past-events/")
-            .Append("resourcesAvailable: ").AppendLine(sessions.Length > 0 ? "true" : "false")
+            .Append("resourcesAvailable: ").AppendLine(sessionCount > 0 ? "true" : "false")
             .Append("status: ").AppendLine(evt.LifecycleState is MeetupLifecycleState.Completed or MeetupLifecycleState.Archived ? "completed" : "upcoming")
             .AppendLine("timezone: Asia/Kolkata")
             .Append("description: ").AppendLine(YamlString(evt.Description ?? string.Empty))
@@ -422,7 +530,7 @@ public sealed partial class EventLifecycleOrchestrator(
         => '"' + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", string.Empty, StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal) + '"';
 
-    private static string CreateReadme(Event evt, IReadOnlyCollection<AgendaSession> sessions)
+    private static string CreateReadme(Event evt, IReadOnlyCollection<ArchiveAgendaSession> sessions)
     {
         var localStart = ToAsiaKolkata(evt.StartDate);
         var builder = new StringBuilder()
@@ -446,7 +554,7 @@ public sealed partial class EventLifecycleOrchestrator(
 
             if (session.Speakers.Count > 0)
             {
-                builder.Append(" (").Append(string.Join(", ", session.Speakers.Select(s => EscapeMarkdown(s.Name)))).Append(')');
+                builder.Append(" (").Append(string.Join(", ", session.Speakers.Select(EscapeMarkdown))).Append(')');
             }
 
             builder.AppendLine();
@@ -454,6 +562,12 @@ public sealed partial class EventLifecycleOrchestrator(
 
         return builder.ToString();
     }
+
+    private sealed record ArchiveAgendaSession(
+        TimeOnly StartTime,
+        TimeOnly EndTime,
+        string Title,
+        IReadOnlyList<string> Speakers);
 
     private static DateTimeOffset ToAsiaKolkata(DateTimeOffset value)
     {

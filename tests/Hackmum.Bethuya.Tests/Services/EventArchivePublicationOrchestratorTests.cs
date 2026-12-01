@@ -1,17 +1,290 @@
 using System.Data.Common;
+using System.Text.Json;
+using Hackmum.Bethuya.Backend.Agents;
+using Hackmum.Bethuya.Backend.Contracts;
 using Hackmum.Bethuya.Backend.Services;
 using Hackmum.Bethuya.Core.Enums;
 using Hackmum.Bethuya.Core.Models;
 using Hackmum.Bethuya.Core.Services;
 using Hackmum.Bethuya.Infrastructure.Data;
+using Hackmum.Bethuya.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Options;
 using NSubstitute;
 
 namespace Hackmum.Bethuya.Tests.Services;
 
 public sealed class EventArchivePublicationOrchestratorTests
 {
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task PreviewArchivePublicationAsync_PublishedSpeakerEdits_UsesPublishedSchedule(bool hasImportedAgenda)
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        if (hasImportedAgenda)
+        {
+            evt.Agenda = CreateImportedAgenda(evt.Id);
+        }
+
+        var cycle = new PlanningCycle { EventId = evt.Id, ConversationId = "archive-speaker-test" };
+        var markdown = string.Join(Environment.NewLine,
+            "| 10:00 | 10:45 | Published workshop |",
+            "| 10:45 | 11:00 | Break |");
+        var editedMarkdown = string.Join(Environment.NewLine,
+            "| 10:05 | 10:45 | Edited workshop |",
+            "| 10:45 | 11:00 | Break |");
+        var draft = new PlannerDraft
+        {
+            PlanningCycleId = cycle.Id,
+            WorkItemId = "archive-speaker-test",
+            InputHash = "test",
+            MarkdownAgenda = markdown,
+            AgendaJson = JsonSerializer.Serialize(CreatePlannerAgenda(evt))
+        };
+        db.Events.Add(evt);
+        db.PlanningCycles.Add(cycle);
+        db.PlannerDrafts.Add(draft);
+        await db.SaveChangesAsync();
+
+        var planner = new PlanningCycleService(db, Substitute.For<IAgentInvoker>());
+        await planner.ApproveDraftAsync(cycle.Id, new ApprovePlannerDraftRequest(
+            draft.Id,
+            editedMarkdown,
+            "organizer",
+            new()
+            {
+                ["workshop"] =
+                [
+                    new() { Name = "Updated Alice", GitHubHandle = "alice" },
+                    new() { Name = "Updated Bob", GitHubHandle = "bob" }
+                ]
+            }));
+        await planner.PublishAsync(cycle.Id, new PublishPlanningCycleRequest(draft.Id, "organizer"));
+        db.ChangeTracker.Clear();
+
+        var repository = CreateRepository(CreateValidArchiveEntry());
+        var orchestrator = CreateOrchestrator(db, repository);
+        var preview = await orchestrator.PreviewArchivePublicationAsync(evt.Id);
+        var adoptionPreview = await orchestrator.PreviewArchiveAdoptionAsync(
+            evt.Id, "events/2026/2026-11-28-community-summit");
+
+        await Assert.That(preview.Preview.CandidateReadme)
+            .Contains("- 10:05 - 10:45: Edited workshop (Updated Alice, Updated Bob)");
+        await Assert.That(preview.Preview.CandidateReadme).Contains("- 10:45 - 11:00: Break");
+        await Assert.That(preview.Preview.CandidateReadme).DoesNotContain("Imported speaker");
+        await Assert.That(preview.Preview.CandidateReadme).DoesNotContain("Imported session");
+        await Assert.That(preview.Preview.CandidateMetadata).Contains("resourcesAvailable: true");
+        await Assert.That(adoptionPreview.Preview.CandidateReadme).IsEqualTo(preview.Preview.CandidateReadme);
+        await Assert.That(adoptionPreview.Preview.CandidateMetadata).Contains("resourcesAvailable: true");
+
+        await orchestrator.ConfirmArchiveAdoptionAsync(
+            evt.Id, "events/2026/2026-11-28-community-summit", adoptionPreview.Preview.PreviewToken, "organizer");
+        await repository.Received(2).PreviewEventWithEntryAsync(
+            Arg.Is<EventPublicationRequest>(request => request.ReadmeMarkdown.Contains(
+                "- 10:05 - 10:45: Edited workshop (Updated Alice, Updated Bob)", StringComparison.Ordinal)),
+            Arg.Any<EventArchiveEntry>(),
+            Arg.Any<CancellationToken>());
+        preview = await orchestrator.PreviewArchivePublicationAsync(evt.Id);
+        await orchestrator.ConfirmArchivePublicationAsync(evt.Id, "organizer", preview.Preview.PreviewToken);
+        var outbox = await db.EventArchiveOutboxMessages.SingleAsync();
+        await Assert.That(outbox.ReadmeMarkdown).IsEqualTo(preview.Preview.CandidateReadme);
+        await Assert.That(outbox.MetadataJson).IsEqualTo(preview.Preview.CandidateMetadata);
+
+        db.ChangeTracker.Clear();
+        var storedEvent = await db.Events.Include(e => e.Agenda).ThenInclude(a => a!.Sessions)
+            .SingleAsync(e => e.Id == evt.Id);
+        if (hasImportedAgenda)
+        {
+            await Assert.That(storedEvent.Agenda!.Sessions.Single().Speakers[0].Name).IsEqualTo("Imported speaker");
+        }
+        else
+        {
+            await Assert.That(storedEvent.Agenda).IsNull();
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task PreviewArchivePublicationAsync_NoPublishedSchedule_PreservesEventAgendaFallback(bool hasImportedAgenda)
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        if (hasImportedAgenda)
+        {
+            evt.Agenda = CreateImportedAgenda(evt.Id);
+        }
+        db.Events.Add(evt);
+        await db.SaveChangesAsync();
+
+        var preview = await CreateOrchestrator(db, CreateRepository()).PreviewArchivePublicationAsync(evt.Id);
+
+        if (hasImportedAgenda)
+        {
+            await Assert.That(preview.Preview.CandidateReadme)
+                .Contains("- 09:00 - 09:30: Imported session (Imported speaker)");
+            await Assert.That(preview.Preview.CandidateMetadata).Contains("resourcesAvailable: true");
+        }
+        else
+        {
+            await Assert.That(preview.Preview.CandidateReadme).DoesNotContain("- 09:00");
+            await Assert.That(preview.Preview.CandidateMetadata).Contains("resourcesAvailable: false");
+        }
+    }
+
+    [Test]
+    public async Task PreviewArchivePublicationAsync_MultiplePublishedSchedules_UsesLatestForEvent()
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        var otherEvent = CreatePublishedEvent();
+        db.Events.AddRange(evt, otherEvent);
+        var earlier = DateTimeOffset.UtcNow.AddHours(-2);
+        db.PublishedScheduleSnapshots.AddRange(
+            CreatePublishedSchedule(evt, earlier.AddHours(1), "Latest session", "Latest speaker"),
+            CreatePublishedSchedule(evt, earlier, "Previous session", "Previous speaker"),
+            CreatePublishedSchedule(otherEvent, earlier.AddHours(2), "Other event session", "Other speaker"));
+        await db.SaveChangesAsync();
+
+        var preview = await CreateOrchestrator(db, CreateRepository()).PreviewArchivePublicationAsync(evt.Id);
+
+        await Assert.That(preview.Preview.CandidateReadme).Contains("Latest session (Latest speaker)");
+        await Assert.That(preview.Preview.CandidateReadme).DoesNotContain("Previous session");
+        await Assert.That(preview.Preview.CandidateReadme).DoesNotContain("Other event session");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ConfirmArchivePublicationAsync_SchedulePublishedDuringPreview_RejectsStaleProjection(bool hadPublishedSchedule)
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        evt.Agenda = CreateImportedAgenda(evt.Id);
+        db.Events.Add(evt);
+        if (hadPublishedSchedule)
+        {
+            db.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+                evt, DateTimeOffset.UtcNow.AddHours(-1), "Previous session", "Previous speaker"));
+        }
+        await db.SaveChangesAsync();
+
+        var repository = CreateRepository();
+        repository.PreviewEventAsync(Arg.Any<EventPublicationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await using var concurrentDb = new BethuyaDbContext(
+                    new DbContextOptionsBuilder<BethuyaDbContext>()
+                        .UseSqlite(db.Database.GetDbConnection()).Options);
+                concurrentDb.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+                    evt, DateTimeOffset.UtcNow, "New session", "New speaker"));
+                await concurrentDb.SaveChangesAsync();
+                return CreatePreview(call.Arg<EventPublicationRequest>(), null);
+            });
+
+        var exception = await Assert.That(async () =>
+            await CreateOrchestrator(db, repository)
+                .ConfirmArchivePublicationAsync(evt.Id, "organizer", "preview-token"))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(exception!.Message).Contains("event projection changed");
+        await Assert.That(await db.EventArchiveOutboxMessages.CountAsync()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ConfirmArchivePublicationAsync_SchedulePublishedAfterPreview_RequiresNewPreview()
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        db.Events.Add(evt);
+        db.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+            evt, DateTimeOffset.UtcNow.AddHours(-1), "Previous session", "Previous speaker"));
+        await db.SaveChangesAsync();
+
+        using var httpClient = new HttpClient();
+        var adapter = new GitHubEventRepository(httpClient, Options.Create(new GitHubEventRepositoryOptions()));
+        var repository = CreateRepository();
+        var entry = CreateValidArchiveEntry();
+        repository.PreviewEventAsync(Arg.Any<EventPublicationRequest>(), Arg.Any<CancellationToken>())
+            .Returns(call => adapter.PreviewEventWithEntryAsync(
+                call.Arg<EventPublicationRequest>(), entry, call.Arg<CancellationToken>()));
+        var orchestrator = CreateOrchestrator(db, repository);
+        var preview = await orchestrator.PreviewArchivePublicationAsync(evt.Id);
+
+        db.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+            evt, DateTimeOffset.UtcNow, "New session", "New speaker"));
+        await db.SaveChangesAsync();
+
+        var exception = await Assert.That(async () =>
+            await orchestrator.ConfirmArchivePublicationAsync(evt.Id, "organizer", preview.Preview.PreviewToken))
+            .Throws<InvalidOperationException>();
+        await Assert.That(exception!.Message).Contains("archive changed after preview");
+        await Assert.That(await db.EventArchiveOutboxMessages.CountAsync()).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task ConfirmArchiveAdoptionAsync_SchedulePublishedAfterPreview_RequiresNewPreview()
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        evt.Agenda = CreateImportedAgenda(evt.Id);
+        db.Events.Add(evt);
+        await db.SaveChangesAsync();
+
+        const string folderPath = "events/2026/2026-11-28-community-summit";
+        var entry = CreateValidArchiveEntry();
+        var repository = CreateRepository(entry);
+        repository.PreviewEventWithEntryAsync(
+                Arg.Any<EventPublicationRequest>(),
+                Arg.Any<EventArchiveEntry>(),
+                Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                await using var concurrentDb = new BethuyaDbContext(
+                    new DbContextOptionsBuilder<BethuyaDbContext>()
+                        .UseSqlite(db.Database.GetDbConnection()).Options);
+                concurrentDb.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+                    evt, DateTimeOffset.UtcNow, "New session", "New speaker"));
+                await concurrentDb.SaveChangesAsync();
+                return CreatePreview(call.Arg<EventPublicationRequest>(), entry);
+            });
+        var orchestrator = CreateOrchestrator(db, repository);
+
+        var exception = await Assert.That(async () =>
+            await orchestrator.ConfirmArchiveAdoptionAsync(evt.Id, folderPath, "preview-token", "organizer"))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(exception!.Message).Contains("event projection changed");
+        await Assert.That(evt.ArchiveFolderPath).IsNull();
+        await Assert.That(evt.ArchiveAdoptedAt).IsNull();
+        await Assert.That(evt.ArchiveSourceReadmeSha).IsNull();
+    }
+
+    [Test]
+    [Arguments("{invalid-json")]
+    [Arguments("null")]
+    public async Task PreviewArchivePublicationAsync_InvalidPublishedSchedule_RejectsInsteadOfUsingStaleAgenda(string json)
+    {
+        await using var db = CreateSqliteDbContext();
+        var evt = CreatePublishedEvent();
+        evt.Agenda = CreateImportedAgenda(evt.Id);
+        db.Events.Add(evt);
+        db.PublishedScheduleSnapshots.Add(CreatePublishedSchedule(
+            evt, DateTimeOffset.UtcNow, "Published session", "Published speaker", json));
+        await db.SaveChangesAsync();
+
+        var repository = CreateRepository();
+        var exception = await Assert.That(async () =>
+            await CreateOrchestrator(db, repository).PreviewArchivePublicationAsync(evt.Id))
+            .Throws<InvalidOperationException>();
+
+        await Assert.That(exception!.Message).Contains("published schedule");
+        await repository.DidNotReceiveWithAnyArgs().PreviewEventAsync(default!, default);
+    }
+
     [Test]
     public async Task PreviewArchivePublicationAsync_ReadOnlyPreview_DoesNotQueueOrPublish()
     {
@@ -686,6 +959,87 @@ public sealed class EventArchivePublicationOrchestratorTests
             .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         return new BethuyaDbContext(options);
+    }
+
+    private static Agenda CreateImportedAgenda(Guid eventId)
+    {
+        var agenda = new Agenda { EventId = eventId };
+        agenda.Sessions.Add(new AgendaSession
+        {
+            AgendaId = agenda.Id,
+            Title = "Imported session",
+            StartTime = new TimeOnly(9, 0),
+            EndTime = new TimeOnly(9, 30),
+            Source = SessionSource.Sessionize,
+            Speakers = [new() { Name = "Imported speaker" }]
+        });
+        return agenda;
+    }
+
+    private static PlanningAgendaJson CreatePlannerAgenda(Event evt)
+        => new()
+        {
+            AgendaVersion = "1.0",
+            Event = new PlanningAgendaEvent
+            {
+                EventId = evt.Id.ToString(),
+                Title = evt.Title,
+                Date = evt.StartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                Timezone = "Asia/Kolkata"
+            },
+            Agenda = new PlanningAgendaBody
+            {
+                TotalDurationMinutes = 60,
+                Blocks =
+                [
+                    new()
+                    {
+                        BlockId = "workshop",
+                        Start = "10:00",
+                        End = "10:45",
+                        Title = "Published workshop",
+                        Description = "Workshop",
+                        Format = "workshop",
+                        Speakers = [new() { Name = "Imported speaker" }]
+                    },
+                    new()
+                    {
+                        BlockId = "break",
+                        Start = "10:45",
+                        End = "11:00",
+                        Title = "Break",
+                        Description = "Break",
+                        Format = "break"
+                    }
+                ]
+            },
+            Rationale = new PlanningAgendaRationale(),
+            Risks = new PlanningAgendaRisks(),
+            NextActions = new PlanningAgendaNextActions()
+        };
+
+    private static PublishedScheduleSnapshot CreatePublishedSchedule(
+        Event evt,
+        DateTimeOffset publishedAt,
+        string title,
+        string speaker,
+        string? agendaJson = null)
+    {
+        var agenda = CreatePlannerAgenda(evt);
+        agenda.Agenda.Blocks[0].Title = title;
+        agenda.Agenda.Blocks[0].Speakers = [new() { Name = speaker }];
+        return new PublishedScheduleSnapshot
+        {
+            EventId = evt.Id,
+            PlanningCycleId = Guid.CreateVersion7(),
+            PlannerDraftId = Guid.CreateVersion7(),
+            MarkdownAgenda = string.Join(Environment.NewLine,
+                $"| 10:00 | 10:45 | {title} |",
+                "| 10:45 | 11:00 | Break |"),
+            AgendaJson = agendaJson ?? JsonSerializer.Serialize(agenda),
+            PublishedBy = "organizer",
+            PublishedAt = publishedAt
+        };
     }
 
     private static Event CreatePublishedEvent(string? archivePath = null)

@@ -1846,6 +1846,8 @@ namespace Hackmum.Bethuya.Infrastructure.Data.Migrations
                                 .IsRequired()
                                 .HasMaxLength(200);
 
+                            b1.Property<string>("Role");
+
                             b1.Property<string>("TwitterHandle")
                                 .HasMaxLength(100);
 

@@ -72,10 +72,30 @@ public static partial class PlanningAgendaValidator
         }
 
         var computedDuration = 0.0;
+        var blockIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var block in agenda.Agenda.Blocks)
         {
+            if (block is null)
+            {
+                errors.Add("agenda_json cannot contain a null block.");
+                continue;
+            }
+            if (string.IsNullOrWhiteSpace(block.BlockId))
+            {
+                errors.Add("agenda_json blockId is required.");
+            }
+            else if (!blockIds.Add(block.BlockId))
+            {
+                errors.Add($"agenda_json contains duplicate blockId '{block.BlockId}'.");
+            }
+
             try
             {
+                if (block.Speakers is null || block.Speakers.Any(s => s is null))
+                {
+                    throw new ArgumentException("Each speaker needs a name.");
+                }
+
                 SessionSpeaker.Validate(block.Speakers.Select(s => new SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle }));
             }
             catch (ArgumentException ex)
@@ -131,7 +151,7 @@ public static partial class PlanningAgendaValidator
 
     public static PlanningAgendaJson ReconcileFromMarkdown(PlanningAgendaJson agenda, string markdownAgenda)
     {
-        var lines = markdownAgenda.Split(Environment.NewLine, StringSplitOptions.TrimEntries);
+        var lines = markdownAgenda.Split('\n', StringSplitOptions.TrimEntries);
         var timeline = new List<(string Start, string End, string Title)>();
         foreach (var line in lines)
         {
@@ -141,7 +161,8 @@ public static partial class PlanningAgendaValidator
                 continue;
             }
 
-            timeline.Add((match.Groups["start"].Value, match.Groups["end"].Value, match.Groups["title"].Value.Trim()));
+            timeline.Add((match.Groups["start"].Value, match.Groups["end"].Value,
+                EscapedTableCharacterRegex().Replace(match.Groups["title"].Value.Trim(), "$1")));
         }
 
         if (timeline.Count == 0)
@@ -158,18 +179,69 @@ public static partial class PlanningAgendaValidator
 
         agenda.Agenda.TotalDurationMinutes = agenda.Agenda.Blocks
             .Where(b => TryParseTime(b.Start, out _) && TryParseTime(b.End, out _))
-            .Sum(b =>
-            {
-                var hasStart = TryParseTime(b.Start, out var start);
-                var hasEnd = TryParseTime(b.End, out var end);
-                if (!hasStart || !hasEnd)
-                {
-                    return 0;
-                }
-                return (end - start).TotalMinutes;
-            });
+            .Sum(b => (TimeOnly.ParseExact(b.End, "HH:mm", CultureInfo.InvariantCulture)
+                - TimeOnly.ParseExact(b.Start, "HH:mm", CultureInfo.InvariantCulture)).TotalMinutes);
 
         return agenda;
+    }
+
+    /// <summary>Replaces supported timeline table rows while retaining surrounding human-authored text.</summary>
+    public static string ReplaceMarkdownTimeline(PlanningAgendaJson agenda, string markdown)
+    {
+        var lines = markdown.Split('\n');
+        var firstRow = Array.FindIndex(lines, line => TimelineLineRegex().IsMatch(line.Trim()));
+        if (firstRow < 0)
+        {
+            throw new InvalidOperationException("Timeline changes require a Markdown table with | HH:mm | HH:mm | Title | rows. Update the draft text before approving.");
+        }
+        if (lines.Any(line => TimelineLineRegex().Match(line.Trim()) is { Success: true } match
+            && !string.IsNullOrWhiteSpace(match.Groups["extra"].Value)))
+        {
+            throw new InvalidOperationException("Timeline changes cannot replace a Markdown table with additional columns. Move speaker, room or resource details outside the timeline table before approving.");
+        }
+
+        var result = new List<string>();
+        for (var index = 0; index < lines.Length; index++)
+        {
+            if (index == firstRow)
+            {
+                result.AddRange(agenda.Agenda.Blocks.Select(block => $"| {block.Start} | {block.End} | {EscapeTableTitle(block.Title)} |"));
+            }
+            if (!TimelineLineRegex().IsMatch(lines[index].Trim()))
+            {
+                result.Add(lines[index].TrimEnd('\r'));
+            }
+        }
+        return string.Join("\n", result);
+    }
+
+    /// <summary>Rejects speaker edits when the human-readable draft still describes a previous lineup.</summary>
+    public static void ValidateSpeakerEditsInMarkdown(IEnumerable<PlanningAgendaBlock> previousBlocks, PlanningAgendaJson edited, string markdown)
+    {
+        foreach (var previous in previousBlocks)
+        {
+            var current = edited.Agenda.Blocks.FirstOrDefault(block => block.BlockId == previous.BlockId);
+            if (current is null)
+            {
+                continue;
+            }
+            var oldSpeakers = previous.Speakers;
+            var newSpeakers = current.Speakers;
+            if (oldSpeakers.Select(s => (s.Name, s.GitHubHandle)).SequenceEqual(newSpeakers.Select(s => (s.Name, s.GitHubHandle))))
+            {
+                continue;
+            }
+            var referencesLineup = oldSpeakers.Any(s => markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase));
+            if (oldSpeakers.Any(old => !newSpeakers.Any(s => string.Equals(s.Name, old.Name, StringComparison.OrdinalIgnoreCase))
+                    && markdown.Contains(old.Name, StringComparison.OrdinalIgnoreCase))
+                || oldSpeakers.Any(old => old.GitHubHandle is { } handle
+                    && !newSpeakers.Any(s => string.Equals(s.GitHubHandle, handle, StringComparison.OrdinalIgnoreCase))
+                    && markdown.Contains($"@{handle}", StringComparison.OrdinalIgnoreCase))
+                || (referencesLineup && newSpeakers.Any(s => !markdown.Contains(s.Name, StringComparison.OrdinalIgnoreCase))))
+            {
+                throw new InvalidOperationException($"Markdown for session '{current.Title}' describes a different speaker lineup. Update the speaker names and handles in the draft text before approving.");
+            }
+        }
     }
 
     public static IReadOnlyList<string> ValidateMarkdownConsistency(PlanningAgendaJson agenda, string markdownAgenda)
@@ -177,7 +249,8 @@ public static partial class PlanningAgendaValidator
         var errors = new List<string>();
         foreach (var block in agenda.Agenda.Blocks)
         {
-            if (!markdownAgenda.Contains(block.Title, StringComparison.OrdinalIgnoreCase))
+            if (!markdownAgenda.Contains(block.Title, StringComparison.OrdinalIgnoreCase)
+                && !markdownAgenda.Contains(EscapeTableTitle(block.Title), StringComparison.OrdinalIgnoreCase))
             {
                 errors.Add($"Markdown is missing block title '{block.Title}'.");
             }
@@ -196,7 +269,13 @@ public static partial class PlanningAgendaValidator
     private static bool TryParseTime(string value, out TimeOnly time) =>
         TimeOnly.TryParseExact(value, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
 
-    [GeneratedRegex(@"^\|\s*(?<start>\d{2}:\d{2})\s*\|\s*(?<end>\d{2}:\d{2})\s*\|\s*(?<title>.+?)\s*\|?$", RegexOptions.Compiled)]
+    private static string EscapeTableTitle(string title) =>
+        title.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("|", "\\|", StringComparison.Ordinal);
+
+    [GeneratedRegex(@"\\([\\|])")]
+    private static partial Regex EscapedTableCharacterRegex();
+
+    [GeneratedRegex(@"^\|\s*(?<start>\d{2}:\d{2})\s*\|\s*(?<end>\d{2}:\d{2})\s*\|\s*(?<title>(?:\\.|[^|\\])+?)\s*(?:\|(?<extra>.*))?$", RegexOptions.Compiled)]
     private static partial Regex TimelineLineRegex();
 }
 

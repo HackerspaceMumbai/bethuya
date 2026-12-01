@@ -1,12 +1,19 @@
 using System.Net;
+using System.Net.Http.Json;
+using Hackmum.Bethuya.Agents.Base;
+using Hackmum.Bethuya.Agents.Contracts;
+using Hackmum.Bethuya.Agents.Implementations;
 using Hackmum.Bethuya.AI.Configuration;
 using Hackmum.Bethuya.AI.CopilotSdk;
 using Hackmum.Bethuya.AI.Routing;
 using Hackmum.Bethuya.Backend.Agents;
 using Hackmum.Bethuya.Backend.Endpoints;
+using Hackmum.Bethuya.Core.Models;
+using Hackmum.Bethuya.Core.Repositories;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,6 +28,41 @@ namespace Hackmum.Bethuya.Tests.Agents;
 
 public sealed class AIAvailabilityTests
 {
+    [Test]
+    public async Task PlannerEndpoint_MalformedModelOutput_ReturnsActionableProblem()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRateLimiter(options => options.AddConcurrencyLimiter("ai",
+            policy => { policy.PermitLimit = 10; policy.QueueLimit = 0; }));
+        var chat = Substitute.For<IChatClient>();
+        chat.GetResponseAsync(Arg.Any<IEnumerable<ChatMessage>>(), Arg.Any<ChatOptions?>(), Arg.Any<CancellationToken>())
+            .Returns(new ChatResponse(new ChatMessage(ChatRole.Assistant, "{}")));
+        var router = Substitute.For<IAIRouter>();
+        router.GetChatClient(Arg.Any<DataSensitivity>()).Returns(chat);
+        builder.Services.AddSingleton<IAgent<PlannerRequest, PlannerResponse>>(new PlannerAgent(router, NullLogger<PlannerAgent>.Instance));
+        builder.Services.AddSingleton(Substitute.For<IAgent<CuratorRequest, CuratorResponse>>());
+        builder.Services.AddSingleton(Substitute.For<IAgent<FacilitatorRequest, FacilitatorResponse>>());
+        builder.Services.AddSingleton(Substitute.For<IAgent<ReporterRequest, ReporterResponse>>());
+        builder.Services.AddSingleton(Substitute.For<IRegistrationRepository>());
+        builder.Services.AddSingleton(Substitute.For<IDateRecommendationService>());
+        var repository = Substitute.For<IEventRepository>();
+        var evt = new Event { Title = "Meetup", CreatedBy = "organizer" };
+        repository.GetByIdAsync(evt.Id, Arg.Any<CancellationToken>()).Returns(evt);
+        builder.Services.AddSingleton(repository);
+        await using var app = builder.Build();
+        app.UseRateLimiter();
+        app.MapAgentEndpoints();
+        await app.StartAsync();
+        using var client = app.GetTestClient();
+
+        using var response = await client.PostAsJsonAsync($"/api/agents/planner/{evt.Id}", new { });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.BadGateway);
+        await Assert.That(await response.Content.ReadAsStringAsync()).Contains("Retry drafting");
+        await Assert.That(response.Content.Headers.ContentType!.MediaType).IsEqualTo("application/problem+json");
+    }
+
     [Test]
     public void GetChatClient_DisabledProviderWithCredentials_ThrowsUnavailable()
     {

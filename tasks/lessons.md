@@ -16,6 +16,11 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-11-30] Protect approval from concurrent edits
+- **What happened:** An approval response could replace newer timeline edits, or race with publication of the same draft.
+- **Prevention:** Lock schedule controls during approval, preserve any already-queued edits, and test delayed responses and publication together.
+- Native time inputs can submit seconds even when the API contract requires `HH:mm`; normalize their valid values before building approval blocks and exercise the real browser-to-DTO seam.
+
 ## [2026-11-30] Verify co-speaker persistence and actual component APIs
 - **What happened:** The old session model and Sessionize import kept only the first presenter. EF scaffolding initially dropped legacy speaker columns without conversion; component documentation also advertised focus APIs absent from the installed Blueprint version.
 - **Fix:** Persist the full owned speaker collection, explicitly backfill legacy metadata before dropping columns, refuse lossy downgrades, and validate against the installed components with bUnit and Playwright. Compose Blueprint input fields with external ARIA errors and reuse the preloaded focus-selector helper rather than calling an unavailable component method. Clear unmounted editor references when cancelling edits so discarded invalid values cannot block approval.

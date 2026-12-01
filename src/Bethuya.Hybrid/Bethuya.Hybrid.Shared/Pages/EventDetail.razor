@@ -64,8 +64,13 @@
         </div>
     </div>
 
+    @if (_approvalPending)
+    {
+        <p role="status">Approving schedule. Editing and publishing are temporarily unavailable.</p>
+    }
+
     @* Schedule Editor - agent-console three-column layout *@
-    <div data-test="schedule-editor" class="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:gap-6">
+    <div data-test="schedule-editor" class="grid grid-cols-1 gap-4 xl:grid-cols-12 xl:gap-6" inert="@_approvalPending" aria-busy="@_approvalPending">
         @* ── Left Panel: Agent Console ── *@
         <aside class="xl:col-span-3 space-y-4">
 
@@ -328,10 +333,10 @@
                                                 </div>
                                                 <div class="flex flex-wrap gap-3">
                                                     <input type="time" value="@session.StartTime"
-                                                           @onchange="@(e => session.StartTime = e.Value?.ToString() ?? "09:00")"
+                                                           @onchange="@(e => session.StartTime = NormalizeTimeValue(e.Value?.ToString() ?? "09:00"))"
                                                            class="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm" />
                                                     <input type="time" value="@session.EndTime"
-                                                           @onchange="@(e => session.EndTime = e.Value?.ToString() ?? "09:30")"
+                                                           @onchange="@(e => session.EndTime = NormalizeTimeValue(e.Value?.ToString() ?? "09:30"))"
                                                            class="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm" />
                                                 </div>
                                                 <BbTextarea @bind-Value="session.Description" Placeholder="Session description" />
@@ -457,10 +462,10 @@
                             </div>
                             <div class="flex flex-wrap gap-3">
                                 <input type="time" value="@newSession.StartTime"
-                                       @onchange="@(e => newSession.StartTime = e.Value?.ToString() ?? "09:00")"
+                                       @onchange="@(e => newSession.StartTime = NormalizeTimeValue(e.Value?.ToString() ?? "09:00"))"
                                        class="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm" />
                                 <input type="time" value="@newSession.EndTime"
-                                       @onchange="@(e => newSession.EndTime = e.Value?.ToString() ?? "09:30")"
+                                       @onchange="@(e => newSession.EndTime = NormalizeTimeValue(e.Value?.ToString() ?? "09:30"))"
                                        class="flex h-9 rounded-md border border-input bg-transparent px-3 py-1 text-sm" />
                             </div>
                             <BbTextarea @bind-Value="newSession.Description" Placeholder="Session description" />
@@ -708,6 +713,7 @@
     private SessionViewModel newSession = new();
     private bool showAddForm;
     private bool isAiDrafting;
+    private bool _approvalPending;
     private string? statusMessage;
     private string _refineConstraints = string.Empty;
     private int? _targetDurationMinutes;
@@ -723,7 +729,7 @@
     private string? _applyingSteeringLabel;
     private bool _showAgentTimeline;
     private bool isCyclePublished => _activeCycle?.Status == "Published";
-    private bool CanPublish => _activeCycle?.Status == "ReadyToPublish" && _activeCycle.ActiveDraft is not null;
+    private bool CanPublish => !_approvalPending && _activeCycle?.Status == "ReadyToPublish" && _activeCycle.ActiveDraft is not null;
     private PlanningAgendaJsonDto? ActiveAgendaJson => _activeCycle?.ActiveDraft?.AgendaJson;
     private IEnumerable<SessionViewModel> OrderedSessions => sessions.OrderBy(s => s.Order);
     private SessionViewModel? FocusedReviewSession =>
@@ -787,7 +793,8 @@
         public string StartTime { get; set; } = "09:00";
         public string EndTime { get; set; } = "09:30";
         public string Description { get; set; } = "";
-        public string Format { get; set; } = "session";
+        public string Format { get; set; } = "other";
+        public List<string> Tags { get; set; } = [];
         public int Order { get; set; }
         public bool IsEditing { get; set; }
     }
@@ -836,14 +843,17 @@
             NormalizeDiffValue(session.Format),
             session.Order);
 
-        public bool Matches(PlanningAgendaBlockDto block, int order) =>
+        public bool MatchesTimeline(PlanningAgendaBlockDto block, int order) =>
             string.Equals(Title, NormalizeDiffValue(block.Title), StringComparison.Ordinal) &&
-            string.Equals(Speakers, SpeakerFingerprint(block.Speakers.Select(s => new Hackmum.Bethuya.Core.Models.SessionSpeaker { Name = s.Name, GitHubHandle = s.GitHubHandle })), StringComparison.Ordinal) &&
             string.Equals(StartTime, NormalizeDiffValue(block.Start), StringComparison.Ordinal) &&
             string.Equals(EndTime, NormalizeDiffValue(block.End), StringComparison.Ordinal) &&
             string.Equals(Description, NormalizeDiffValue(block.Description), StringComparison.Ordinal) &&
             string.Equals(Format, NormalizeDiffValue(block.Format), StringComparison.Ordinal) &&
             Order == order;
+
+        public bool Matches(PlanningAgendaBlockDto block, int order) =>
+            MatchesTimeline(block, order) &&
+            string.Equals(Speakers, SpeakerFingerprint(block.Speakers.Select(ToSessionSpeaker)), StringComparison.Ordinal);
     }
 
     // ── Badge mapping ──
@@ -1247,6 +1257,7 @@
         if (string.IsNullOrWhiteSpace(newSession.Title))
             return;
 
+        newSession.BlockId = $"manual-{newSession.Id:N}";
         newSession.Order = sessions.Count + 1;
         sessions.Add(newSession);
         newSession = new SessionViewModel();
@@ -1326,7 +1337,7 @@
     // ── AI Draft ──
 
     private static string SpeakerFingerprint(IEnumerable<Hackmum.Bethuya.Core.Models.SessionSpeaker> speakers)
-        => System.Text.Json.JsonSerializer.Serialize(speakers.Select(s => new { s.Name, s.GitHubHandle }));
+        => System.Text.Json.JsonSerializer.Serialize(speakers.Select(s => new { s.Name, s.GitHubHandle, s.TwitterHandle, s.AvatarUrl, s.Role }));
 
     private async Task<bool> ValidateSessionSpeakersAsync(SessionViewModel session)
     {
@@ -1386,6 +1397,13 @@
                 .Select(SessionSnapshot.From)
                 .GroupBy(snapshot => snapshot.StableKey, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+            var speakerOverrides = sessions.Where(session =>
+            {
+                var previous = _activeCycle?.ActiveDraft?.AgendaJson.Agenda.Blocks
+                    .FirstOrDefault(block => block.BlockId == session.BlockId);
+                return previous is not null && SpeakerFingerprint(session.Speakers) != SpeakerFingerprint(previous.Speakers.Select(ToSessionSpeaker));
+            }).GroupBy(session => session.BlockId, StringComparer.Ordinal)
+                .ToDictionary(group => group.Key, group => group.First().Speakers.ToList(), StringComparer.Ordinal);
 
             await Task.Delay(220);
             for (var stepIndex = 0; stepIndex < PlannerReasoningSteps.Length; stepIndex++)
@@ -1404,7 +1422,7 @@
                     HumanEditedMarkdown: string.IsNullOrWhiteSpace(_plannerMarkdown) ? null : _plannerMarkdown,
                     RequestedBy: "organizer"));
 
-            ApplyDraftToUi(_activeCycle.ActiveDraft, previousSnapshots);
+            ApplyDraftToUi(_activeCycle.ActiveDraft, previousSnapshots, speakerOverrides);
             agendaStatus = ScheduleStatus.ProposedByAgent;
             await TypePlannerMessageAsync("Returned agenda blocks, constraints, rationale, and risks. Review and approve to publish.");
         }
@@ -1492,6 +1510,10 @@
 
     private async Task ApproveScheduleAsync()
     {
+        if (_approvalPending)
+        {
+            return;
+        }
         foreach (var session in sessions)
         {
             if (!await ValidateSessionSpeakersAsync(session))
@@ -1505,16 +1527,49 @@
             return;
         }
 
+        if (sessions.Any(s => string.IsNullOrWhiteSpace(s.BlockId)) || sessions
+            .GroupBy(s => s.BlockId, StringComparer.Ordinal).Any(group => group.Count() > 1))
+        {
+            statusMessage = "This draft has missing or duplicate session IDs. Generate a new draft before approving it.";
+            return;
+        }
+
+        if (showAddForm || sessions.Any(s => s.IsEditing))
+        {
+            statusMessage = "Finish or cancel the open timeline editor before approving.";
+            return;
+        }
+        var cycleAtApproval = _activeCycle;
+        var markdownAtApproval = _plannerMarkdown;
+        var sessionsAtApproval = sessions.Select(SessionSnapshot.From).ToList();
+        _approvalPending = true;
         try
         {
-            _activeCycle = await PlanningCycleApi.ApproveDraftAsync(
-                _activeCycle.CycleId,
+            var approvedCycle = await PlanningCycleApi.ApproveDraftAsync(
+                cycleAtApproval.CycleId,
                 new ApprovePlannerDraftDto(
-                    DraftId: _activeCycle.ActiveDraft.DraftId,
-                    EditedMarkdown: _plannerMarkdown,
+                    DraftId: cycleAtApproval.ActiveDraft.DraftId,
+                    EditedMarkdown: markdownAtApproval,
                     ApprovedBy: "organizer",
                     SessionSpeakers: sessions.Where(s => !string.IsNullOrWhiteSpace(s.BlockId))
-                        .ToDictionary(s => s.BlockId, s => s.Speakers)));
+                        .ToDictionary(s => s.BlockId, s => s.Speakers.ToList()),
+                    Blocks: sessions.OrderBy(s => s.Order).Select(ToPlanningBlock).ToList()));
+
+            if (!ReferenceEquals(_activeCycle, cycleAtApproval))
+            {
+                statusMessage = "The active cycle changed while approval was in progress. Reload it to see the approval result.";
+                return;
+            }
+            _activeCycle = approvedCycle;
+            if (showAddForm || sessions.Any(s => s.IsEditing)
+                || !string.Equals(_plannerMarkdown, markdownAtApproval, StringComparison.Ordinal)
+                || !sessions.Select(SessionSnapshot.From).SequenceEqual(sessionsAtApproval))
+            {
+                MergeApprovedTimeline(cycleAtApproval.ActiveDraft, approvedCycle.ActiveDraft, sessionsAtApproval);
+                agendaStatus = ScheduleStatus.ApprovedByHuman;
+                statusMessage = "The draft was approved, but newer edits were not included. Review and approve them before publishing.";
+                return;
+            }
 
             ApplyDraftToUi(_activeCycle.ActiveDraft);
             _newlyGeneratedBlockIds.Clear();
@@ -1527,6 +1582,25 @@
         catch (Refit.ApiException apiEx)
         {
             statusMessage = $"Approval failed: {(int)apiEx.StatusCode} {apiEx.StatusCode}.";
+            if (apiEx.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                try
+                {
+                    var error = await apiEx.GetContentAsAsync<Dictionary<string, string>>();
+                    if (error?.TryGetValue("error", out var detail) == true)
+                    {
+                        statusMessage = $"Approval failed: {detail}";
+                    }
+                }
+                catch (System.Text.Json.JsonException parseError)
+                {
+                    Logger.LogWarning(parseError, "Approval error response could not be read");
+                }
+            }
+        }
+        finally
+        {
+            _approvalPending = false;
         }
     }
 
@@ -1560,9 +1634,28 @@
 
     private async Task PublishScheduleAsync()
     {
+        if (_approvalPending)
+        {
+            statusMessage = "Wait for approval to finish before publishing.";
+            return;
+        }
         if (_activeCycle?.ActiveDraft is null)
         {
             statusMessage = "Nothing to publish.";
+            return;
+        }
+
+        var draft = _activeCycle.ActiveDraft;
+        var approvedBlocks = draft.AgendaJson.Agenda.Blocks;
+        var orderedSessions = sessions.OrderBy(s => s.Order).ToList();
+        if (showAddForm || orderedSessions.Any(s => s.IsEditing)
+            || !string.Equals(_plannerMarkdown, draft.HumanEditedMarkdown ?? draft.MarkdownAgenda, StringComparison.Ordinal)
+            || orderedSessions.Count != approvedBlocks.Count
+            || orderedSessions.Where((session, index) =>
+                !string.Equals(session.BlockId, approvedBlocks[index].BlockId, StringComparison.Ordinal)
+                || !SessionSnapshot.From(session).Matches(approvedBlocks[index], index + 1)).Any())
+        {
+            statusMessage = "The schedule has changed. Save or cancel edits and approve it again before publishing.";
             return;
         }
 
@@ -1625,7 +1718,8 @@
 
     private void ApplyDraftToUi(
         PlannerDraftDto? draft,
-        IReadOnlyDictionary<string, SessionSnapshot>? previousSnapshots = null)
+        IReadOnlyDictionary<string, SessionSnapshot>? previousSnapshots = null,
+        IReadOnlyDictionary<string, List<Hackmum.Bethuya.Core.Models.SessionSpeaker>>? speakerOverrides = null)
     {
         _newlyGeneratedBlockIds.Clear();
         _updatedGeneratedBlockIds.Clear();
@@ -1650,15 +1744,13 @@
                     Id = snapshot?.Id ?? Guid.NewGuid(),
                     BlockId = block.BlockId,
                     Title = block.Title,
-                    Speakers = block.Speakers.Select(s => new Hackmum.Bethuya.Core.Models.SessionSpeaker
-                    {
-                        Name = s.Name,
-                        GitHubHandle = s.GitHubHandle
-                    }).ToList(),
+                    Speakers = speakerOverrides is not null && speakerOverrides.TryGetValue(block.BlockId, out var editedSpeakers)
+                        ? editedSpeakers.ToList() : block.Speakers.Select(ToSessionSpeaker).ToList(),
                     StartTime = block.Start,
                     EndTime = block.End,
                     Description = block.Description,
                     Format = block.Format,
+                    Tags = block.Tags.ToList(),
                     Order = order
                 };
 
@@ -1677,6 +1769,67 @@
                 return session;
             })
             .ToList();
+    }
+
+    private static Hackmum.Bethuya.Core.Models.SessionSpeaker ToSessionSpeaker(PlanningAgendaSpeakerDto speaker) => new()
+    {
+        Name = speaker.Name, GitHubHandle = speaker.GitHubHandle, TwitterHandle = speaker.TwitterHandle,
+        AvatarUrl = speaker.AvatarUrl, Role = speaker.Role
+    };
+
+    private static string NormalizeTimeValue(string value) =>
+        TimeOnly.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var time)
+            ? time.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) : value;
+
+    private static PlanningAgendaBlockDto ToPlanningBlock(SessionViewModel session) => new()
+    {
+        BlockId = session.BlockId, Title = session.Title, Start = session.StartTime, End = session.EndTime,
+        Description = session.Description, Format = session.Format, Tags = session.Tags.ToList(),
+        Speakers = session.Speakers.Select(s => new PlanningAgendaSpeakerDto
+        {
+            Name = s.Name, GitHubHandle = s.GitHubHandle, TwitterHandle = s.TwitterHandle, AvatarUrl = s.AvatarUrl, Role = s.Role
+        }).ToList()
+    };
+
+    private void MergeApprovedTimeline(PlannerDraftDto original, PlannerDraftDto? approved, List<SessionSnapshot> snapshots)
+    {
+        if (approved is null)
+        {
+            return;
+        }
+
+        var oldBlocks = original.AgendaJson.Agenda.Blocks;
+        var newBlocks = approved.AgendaJson.Agenda.Blocks;
+        for (var index = 0; index < oldBlocks.Count && index < newBlocks.Count; index++)
+        {
+            var oldBlock = oldBlocks[index];
+            var newBlock = newBlocks[index];
+            if (!string.Equals(oldBlock.BlockId, newBlock.BlockId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var session = sessions.FirstOrDefault(s => s.BlockId == oldBlock.BlockId);
+            var snapshot = session is null ? null : snapshots.FirstOrDefault(s => s.Id == session.Id);
+            if (session is null || snapshot is null || !snapshot.MatchesTimeline(oldBlock, index + 1))
+            {
+                continue;
+            }
+
+            if (NormalizeDiffValue(session.Title) == NormalizeDiffValue(oldBlock.Title)) session.Title = newBlock.Title;
+            if (NormalizeDiffValue(session.StartTime) == NormalizeDiffValue(oldBlock.Start)) session.StartTime = newBlock.Start;
+            if (NormalizeDiffValue(session.EndTime) == NormalizeDiffValue(oldBlock.End)) session.EndTime = newBlock.End;
+            if (NormalizeDiffValue(session.Description) == NormalizeDiffValue(oldBlock.Description)) session.Description = newBlock.Description;
+            if (NormalizeDiffValue(session.Format) == NormalizeDiffValue(oldBlock.Format)) session.Format = newBlock.Format;
+            if (editSnapshots.TryGetValue(session.Id, out var editSnapshot))
+            {
+                editSnapshot.Title = newBlock.Title;
+                editSnapshot.StartTime = newBlock.Start;
+                editSnapshot.EndTime = newBlock.End;
+                editSnapshot.Description = newBlock.Description;
+                editSnapshot.Format = newBlock.Format;
+            }
+        }
     }
 
     private static string NormalizeDiffValue(string? value) => value?.Trim() ?? string.Empty;

@@ -15,6 +15,8 @@ public sealed partial record SessionSpeaker
     public string? TwitterHandle { get; init; }
     /// <summary>Gets the retained imported avatar URL.</summary>
     public string? AvatarUrl { get; init; }
+    /// <summary>Gets the optional role carried with this speaker's editable row.</summary>
+    public string? Role { get; init; }
 
     /// <summary>Validates names, GitHub usernames and per-session handle uniqueness.</summary>
     public static void Validate(IEnumerable<SessionSpeaker> speakers)
