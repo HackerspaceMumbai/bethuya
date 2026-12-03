@@ -1,0 +1,77 @@
+{
+  "scenario": "journey",
+  "parameter": "Size",
+  "value": 100,
+  "seed": 20261203,
+  "profile": "Smoke",
+  "anchorUtc": "2026-12-03T00:00:00+00:00",
+  "setupFingerprint": {
+    "orderedHash": "7517b7289670d4a1f84573f14954b38abb9fed89e0cd5072146c56ee2960e6f2",
+    "setHash": "7517b7289670d4a1f84573f14954b38abb9fed89e0cd5072146c56ee2960e6f2"
+  },
+  "cleanupFingerprint": {
+    "orderedHash": "7517b7289670d4a1f84573f14954b38abb9fed89e0cd5072146c56ee2960e6f2",
+    "setHash": "7517b7289670d4a1f84573f14954b38abb9fed89e0cd5072146c56ee2960e6f2"
+  },
+  "stable": true,
+  "dataset": {
+    "anchorUtc": "2026-12-03T00:00:00+00:00",
+    "currentEventId": "7aa11ecb-df18-3b86-05eb-301babc3c25d",
+    "focusMemberId": "b5444c63-32f2-e4b6-bce7-ba300fd4947d",
+    "members": 100,
+    "events": 6,
+    "registrations": 270,
+    "attendeeProfiles": 70,
+    "ledgerEntries": 321,
+    "relationships": 123
+  },
+  "databaseServerVersion": "18.6 (Debian 18.6-1.pgdg13\u002B2)",
+  "profiling": {
+    "operations": 5,
+    "wallMilliseconds": {
+      "mean": 15.39324,
+      "p50": 13.3511,
+      "p95": 26.2916,
+      "max": 26.2916
+    },
+    "cpuMillisecondsPerOperation": 12.5,
+    "allocatedBytesPerOperation": 1092193.6,
+    "sql": {
+      "commands": {
+        "mean": 3,
+        "p50": 3,
+        "p95": 3,
+        "max": 3
+      },
+      "rows": {
+        "mean": 475,
+        "p50": 475,
+        "p95": 475,
+        "max": 475
+      },
+      "executeMilliseconds": {
+        "mean": 4.40344,
+        "p50": 4.4039,
+        "p95": 5.0577,
+        "max": 5.0577
+      },
+      "readerMilliseconds": {
+        "mean": 2.3032399999999997,
+        "p50": 2.3859,
+        "p95": 2.5922,
+        "max": 2.5922
+      }
+    }
+  },
+  "environment": {
+    "runtime": ".NET 10.0.14",
+    "operatingSystem": "Microsoft Windows 10.0.26320",
+    "processArchitecture": "X64",
+    "processorCount": 16,
+    "serverGc": false,
+    "concurrentGc": true,
+    "gcLatencyMode": "Interactive",
+    "processPeakWorkingSetBytes": 141881344,
+    "gcHeapCommittedBytes": 16265216
+  }
+}

@@ -1,0 +1,15 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Hackmum.Bethuya.AI -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\src\Hackmum.Bethuya.AI\bin\Release\net10.0\Hackmum.Bethuya.AI.dll
+  ServiceDefaults -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\ServiceDefaults\bin\Release\net10.0\ServiceDefaults.dll
+  Hackmum.Bethuya.Core -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\src\Hackmum.Bethuya.Core\bin\Release\net10.0\Hackmum.Bethuya.Core.dll
+  Hackmum.Bethuya.Agents -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\src\Hackmum.Bethuya.Agents\bin\Release\net10.0\Hackmum.Bethuya.Agents.dll
+  Hackmum.Bethuya.Infrastructure -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\src\Hackmum.Bethuya.Infrastructure\bin\Release\net10.0\Hackmum.Bethuya.Infrastructure.dll
+  Hackmum.Bethuya.Backend -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\src\Hackmum.Bethuya.Backend\bin\Release\net10.0\Hackmum.Bethuya.Backend.dll
+  Bethuya.Benchmarks -> C:\Users\augco\.copilot\repos\HackerspaceMumbai\bethuya-worktrees\indcoder-shiny-memory\tests\Bethuya.Benchmarks\bin\Release\net10.0\Bethuya.Benchmarks.dll
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:19.31

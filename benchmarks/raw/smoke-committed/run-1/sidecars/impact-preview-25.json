@@ -1,0 +1,42 @@
+{
+  "scenario": "impact-preview",
+  "parameter": "SelectedCount",
+  "value": 25,
+  "seed": 20261203,
+  "profile": "Smoke",
+  "anchorUtc": "2026-12-03T00:00:00+00:00",
+  "setupFingerprint": {
+    "orderedHash": "1898856e8621f18990bef6ccda2c81babd2c5210e98834967e42be2e4a99c922",
+    "setHash": "4cab0b182629776902c27dc7bbd6a189c8d80b58c0512fb1d5ca2e02dcd3fc4f"
+  },
+  "cleanupFingerprint": {
+    "orderedHash": "1898856e8621f18990bef6ccda2c81babd2c5210e98834967e42be2e4a99c922",
+    "setHash": "4cab0b182629776902c27dc7bbd6a189c8d80b58c0512fb1d5ca2e02dcd3fc4f"
+  },
+  "stable": true,
+  "dataset": null,
+  "databaseServerVersion": null,
+  "profiling": {
+    "operations": 5,
+    "wallMilliseconds": {
+      "mean": 0.22427999999999998,
+      "p50": 0.1884,
+      "p95": 0.3649,
+      "max": 0.3649
+    },
+    "cpuMillisecondsPerOperation": 0,
+    "allocatedBytesPerOperation": 74096,
+    "sql": null
+  },
+  "environment": {
+    "runtime": ".NET 10.0.14",
+    "operatingSystem": "Microsoft Windows 10.0.26320",
+    "processArchitecture": "X64",
+    "processorCount": 16,
+    "serverGc": false,
+    "concurrentGc": true,
+    "gcLatencyMode": "Interactive",
+    "processPeakWorkingSetBytes": 41762816,
+    "gcHeapCommittedBytes": 1589248
+  }
+}

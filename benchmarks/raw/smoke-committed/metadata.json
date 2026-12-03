@@ -1,0 +1,63 @@
+{
+  "RunId": "smoke-committed",
+  "Mode": "smoke",
+  "Runs": 1,
+  "StartedUtc": "2026-12-03T12:39:44.5478419+00:00",
+  "FinishedUtc": "2026-12-03T12:42:11.3623427+00:00",
+  "Seed": 20261203,
+  "Git": {
+    "Commit": "303a4c62c000d8dc58193a35942a5fecbb82bd6c",
+    "Branch": "bench/shared-harness",
+    "Dirty": false,
+    "DirtyEntries": []
+  },
+  "Sdk": "10.0.403",
+  "Runtimes": [
+    "Microsoft.NETCore.App 8.0.14 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 9.0.9 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.0-rc.2.25502.107 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.1 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.8 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.9 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.13 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]",
+    "Microsoft.NETCore.App 10.0.14 [C:\\Program Files\\dotnet\\shared\\Microsoft.NETCore.App]"
+  ],
+  "BenchmarkRuntimes": [
+    ".NET 10.0.14"
+  ],
+  "Packages": {
+    "Microsoft.EntityFrameworkCore": "10.0.14",
+    "Npgsql.EntityFrameworkCore.PostgreSQL": "10.0.3",
+    "Npgsql": "10.0.3",
+    "BenchmarkDotNet": "0.15.8"
+  },
+  "BenchmarkFilter": "*Bethuya.Benchmarks.Evaluation*",
+  "BenchmarkJob": "eval-smoke: launch 1, warmup 1, iterations 5, invocation 1, workstation concurrent GC, outliers kept",
+  "Database": {
+    "Provider": "PostgreSQL (Npgsql EF Core)",
+    "Image": "postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+    "ImageId": "sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42",
+    "ServerVersion": "18.6 (Debian 18.6-1.pgdg13+2)",
+    "Container": "bethuya-dotnet11-eval-smoke-committed"
+  },
+  "DockerServer": "29.9.2",
+  "Os": "Microsoft Windows 10.0.26320",
+  "Architecture": "X64",
+  "Cpu": {
+    "Name": "Intel(R) Core(TM) Ultra 7 255H",
+    "Cores": 16.0,
+    "LogicalProcessors": 16.0,
+    "MaxClockMHz": 2000.0
+  },
+  "TotalMemoryBytes": 33685622784,
+  "PowerPlan": "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+  "PowerPlanDuringBenchmarks": "BenchmarkDotNet switches to High performance and restores the prior plan per benchmark",
+  "FileHashes": {
+    "global.json": "e76756643391c913ede73df24c7bdc3aba3f7936bf61c79d568c01f4be4ff3c1",
+    "Directory.Build.props": "2c1a1d2614c3c9fd483e02281d71577232525188dab299ced8eb2cf4d96e86f5",
+    "Directory.Packages.props": "9efd791a8780463c8b66c2a1f885a07692731a70e2559159a3269fca583b5d43",
+    "tests/Bethuya.Benchmarks/Bethuya.Benchmarks.csproj": "76bac7cc5c78aa397a402948b1c425983bfefe8b7bd391e809080d507bd782ab"
+  },
+  "CrossRunNotes": [],
+  "ValidationFailures": []
+}

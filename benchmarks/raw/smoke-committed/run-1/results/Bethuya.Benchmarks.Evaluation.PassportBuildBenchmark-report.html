@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang='en'>
+<head>
+<meta charset='utf-8' />
+<title>Bethuya.Benchmarks.Evaluation.PassportBuildBenchmark-20261203-181202</title>
+
+<style type="text/css">
+	table { border-collapse: collapse; display: block; width: 100%; overflow: auto; }
+	td, th { padding: 6px 13px; border: 1px solid #ddd; text-align: right; }
+	tr { background-color: #fff; border-top: 1px solid #ccc; }
+	tr:nth-child(even) { background: #f8f8f8; }
+</style>
+</head>
+<body>
+<pre><code>
+BenchmarkDotNet v0.15.8, Windows 11 (10.0.26320.10022)
+Intel Core Ultra 7 255H 2.00GHz, 1 CPU, 16 logical and 16 physical cores
+.NET SDK 10.0.403
+  [Host]     : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v3
+  eval-smoke : .NET 10.0.14 (10.0.14, 10.0.1426.52326), X64 RyuJIT x86-64-v3
+</code></pre>
+<pre><code>Job=eval-smoke  OutlierMode=DontRemove  Concurrent=True  
+Server=False  InvocationCount=1  IterationCount=5  
+LaunchCount=1  UnrollFactor=1  WarmupCount=1  
+</code></pre>
+
+<table>
+<thead><tr><th>Method             </th><th>Size</th><th>Mean</th><th>Error</th><th>StdDev</th><th>Min</th><th>Max</th><th>P50</th><th>P95</th><th>Allocated</th>
+</tr>
+</thead><tbody><tr><td>&#39;Passport organizer view&#39;</td><td>100</td><td>20.22 ms</td><td>7.275 ms</td><td>1.889 ms</td><td>17.96 ms</td><td>23.19 ms</td><td>20.01 ms</td><td>22.60 ms</td><td>340.51 KB</td>
+</tr></tbody></table>
+</body>
+</html>

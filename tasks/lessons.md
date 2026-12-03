@@ -16,6 +16,13 @@ Every mistake, unexpected discovery, or incorrect assumption is recorded here to
 
 ## Log
 
+## [2026-12-03] Keep evaluation benchmark runs deterministic and cleanup ownership explicit
+- **What happened:** Building the .NET evaluation harness exposed sources of misleading measurements and unsafe cleanup.
+- **Root cause:** Top-level `Program` names collide across project references; BenchmarkDotNet does not expose every desired summary statistic; application defaults can introduce time-dependent IDs; and database/container names can collide with unrelated local resources.
+- **Fix:** Anchor benchmark discovery on an explicit benchmark type; compute and label empirical nearest-rank percentiles from recorded measurements; use explicit fixed anchors and seeded IDs; mirror Aspire's pooled EF context factories; create evaluation databases without pre-dropping names and clean them only after successful creation; remove containers only when this invocation successfully created them. Keep database profiling interceptors outside timed operations.
+- **Prevention:** In C# switch expressions combined with `%`, parenthesize operands because `a % b switch` parses as `a % (b switch)`. PostgreSQL `IN` comparisons are case-sensitive. Avoid seeder `ToDictionary` collisions by generating unique email keys. For deterministic date-sensitive results, use fixed anchors rather than `UtcNow` and do not rely on `CreateVersion7` defaults. Record runs crossing the UTC-midnight anchor separately.
+- **PowerShell/BenchmarkDotNet notes:** Suppress native stdout from helper functions; PowerShell unrolls single-element arrays, so wrap results with `@()` when array semantics are required; use `ConvertFrom-Json -DateKind String` to preserve ISO anchor text. BenchmarkDotNet has no P99 report column, and a small sample's P99 is the observed maximum, not a robust tail guarantee. Its default config already includes GitHub Markdown export, so do not add the exporter a second time.
+
 ## [2026-11-29] Verify isolated container prerequisites
 - **What happened:** A later isolated Aspire run could not pull PostgreSQL or the container-network image because registry connections from the container runtime were refused. An earlier parallel Release build also failed during Copilot CLI extraction, then passed on retry.
 - **Prevention:** Check the active container runtime and registry connectivity before relying on a fresh browser run; retry transient build failures without changing shared tooling.

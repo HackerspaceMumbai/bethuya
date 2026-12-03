@@ -1,0 +1,443 @@
+{
+  "version": 1,
+  "parameters": "--include-transitive",
+  "projects": [
+    {
+      "path": "C:/Users/augco/.copilot/repos/HackerspaceMumbai/bethuya-worktrees/indcoder-shiny-memory/tests/Bethuya.Benchmarks/Bethuya.Benchmarks.csproj",
+      "frameworks": [
+        {
+          "framework": "net10.0",
+          "topLevelPackages": [
+            {
+              "id": "BenchmarkDotNet",
+              "requestedVersion": "0.15.8",
+              "resolvedVersion": "0.15.8"
+            }
+          ],
+          "transitivePackages": [
+            {
+              "id": "Aspire.Npgsql.EntityFrameworkCore.PostgreSQL",
+              "resolvedVersion": "13.6.5"
+            },
+            {
+              "id": "Auth0.AspNetCore.Authentication",
+              "resolvedVersion": "1.7.0"
+            },
+            {
+              "id": "Azure.Core",
+              "resolvedVersion": "1.54.0"
+            },
+            {
+              "id": "Azure.Extensions.AspNetCore.Configuration.Secrets",
+              "resolvedVersion": "1.4.0"
+            },
+            {
+              "id": "Azure.Identity",
+              "resolvedVersion": "1.21.0"
+            },
+            {
+              "id": "Azure.Monitor.OpenTelemetry.AspNetCore",
+              "resolvedVersion": "1.5.0"
+            },
+            {
+              "id": "Azure.Monitor.OpenTelemetry.Exporter",
+              "resolvedVersion": "1.8.0"
+            },
+            {
+              "id": "Azure.Security.KeyVault.Certificates",
+              "resolvedVersion": "4.6.0"
+            },
+            {
+              "id": "Azure.Security.KeyVault.Secrets",
+              "resolvedVersion": "4.11.1"
+            },
+            {
+              "id": "BenchmarkDotNet.Annotations",
+              "resolvedVersion": "0.15.8"
+            },
+            {
+              "id": "ClosedXML",
+              "resolvedVersion": "0.105.1"
+            },
+            {
+              "id": "ClosedXML.Parser",
+              "resolvedVersion": "2.0.0"
+            },
+            {
+              "id": "CloudinaryDotNet",
+              "resolvedVersion": "1.29.1"
+            },
+            {
+              "id": "CommandLineParser",
+              "resolvedVersion": "2.9.1"
+            },
+            {
+              "id": "CsvHelper",
+              "resolvedVersion": "33.1.0"
+            },
+            {
+              "id": "DocumentFormat.OpenXml",
+              "resolvedVersion": "3.1.1"
+            },
+            {
+              "id": "DocumentFormat.OpenXml.Framework",
+              "resolvedVersion": "3.1.1"
+            },
+            {
+              "id": "ExcelNumberFormat",
+              "resolvedVersion": "1.1.0"
+            },
+            {
+              "id": "Gee.External.Capstone",
+              "resolvedVersion": "2.3.0"
+            },
+            {
+              "id": "GitHub.Copilot.SDK",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "Iced",
+              "resolvedVersion": "1.21.0"
+            },
+            {
+              "id": "Microsoft.AspNetCore.Authentication.JwtBearer",
+              "resolvedVersion": "10.0.13"
+            },
+            {
+              "id": "Microsoft.AspNetCore.Authentication.OpenIdConnect",
+              "resolvedVersion": "10.0.13"
+            },
+            {
+              "id": "Microsoft.Bcl.AsyncInterfaces",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "Microsoft.Bcl.Cryptography",
+              "resolvedVersion": "10.0.2"
+            },
+            {
+              "id": "Microsoft.CodeAnalysis.Analyzers",
+              "resolvedVersion": "3.11.0"
+            },
+            {
+              "id": "Microsoft.CodeAnalysis.Common",
+              "resolvedVersion": "4.14.0"
+            },
+            {
+              "id": "Microsoft.CodeAnalysis.CSharp",
+              "resolvedVersion": "4.14.0"
+            },
+            {
+              "id": "Microsoft.Diagnostics.NETCore.Client",
+              "resolvedVersion": "0.2.510501"
+            },
+            {
+              "id": "Microsoft.Diagnostics.Runtime",
+              "resolvedVersion": "3.1.512801"
+            },
+            {
+              "id": "Microsoft.Diagnostics.Tracing.TraceEvent",
+              "resolvedVersion": "3.1.21"
+            },
+            {
+              "id": "Microsoft.DotNet.PlatformAbstractions",
+              "resolvedVersion": "3.1.6"
+            },
+            {
+              "id": "Microsoft.EntityFrameworkCore",
+              "resolvedVersion": "10.0.14"
+            },
+            {
+              "id": "Microsoft.EntityFrameworkCore.Abstractions",
+              "resolvedVersion": "10.0.14"
+            },
+            {
+              "id": "Microsoft.EntityFrameworkCore.Analyzers",
+              "resolvedVersion": "10.0.14"
+            },
+            {
+              "id": "Microsoft.EntityFrameworkCore.Relational",
+              "resolvedVersion": "10.0.14"
+            },
+            {
+              "id": "Microsoft.Extensions.AI",
+              "resolvedVersion": "10.6.0"
+            },
+            {
+              "id": "Microsoft.Extensions.AI.Abstractions",
+              "resolvedVersion": "10.6.0"
+            },
+            {
+              "id": "Microsoft.Extensions.AI.OpenAI",
+              "resolvedVersion": "10.6.0"
+            },
+            {
+              "id": "Microsoft.Extensions.AmbientMetadata.Application",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Compliance.Abstractions",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.DependencyInjection.AutoActivation",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Diagnostics.ExceptionSummarization",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore",
+              "resolvedVersion": "10.0.14"
+            },
+            {
+              "id": "Microsoft.Extensions.Http.Diagnostics",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Http.Resilience",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Resilience",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.ServiceDiscovery",
+              "resolvedVersion": "10.6.0"
+            },
+            {
+              "id": "Microsoft.Extensions.ServiceDiscovery.Abstractions",
+              "resolvedVersion": "10.6.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Telemetry",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Extensions.Telemetry.Abstractions",
+              "resolvedVersion": "10.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Abstractions",
+              "resolvedVersion": "12.0.0"
+            },
+            {
+              "id": "Microsoft.Identity.Client",
+              "resolvedVersion": "4.84.1"
+            },
+            {
+              "id": "Microsoft.Identity.Client.Extensions.Msal",
+              "resolvedVersion": "4.83.1"
+            },
+            {
+              "id": "Microsoft.Identity.Web",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Web.Certificate",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Web.Certificateless",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Web.Diagnostics",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Web.TokenAcquisition",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.Identity.Web.TokenCache",
+              "resolvedVersion": "4.10.0"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Abstractions",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.JsonWebTokens",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Logging",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.LoggingExtensions",
+              "resolvedVersion": "8.18.0"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Protocols",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Protocols.OpenIdConnect",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Tokens",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "Microsoft.IdentityModel.Validators",
+              "resolvedVersion": "8.18.0"
+            },
+            {
+              "id": "Newtonsoft.Json",
+              "resolvedVersion": "13.0.3"
+            },
+            {
+              "id": "Npgsql",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "Npgsql.DependencyInjection",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "Npgsql.EntityFrameworkCore.PostgreSQL",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "Npgsql.OpenTelemetry",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "OpenAI",
+              "resolvedVersion": "2.10.0"
+            },
+            {
+              "id": "OpenTelemetry",
+              "resolvedVersion": "1.18.0"
+            },
+            {
+              "id": "OpenTelemetry.Api",
+              "resolvedVersion": "1.18.0"
+            },
+            {
+              "id": "OpenTelemetry.Api.ProviderBuilderExtensions",
+              "resolvedVersion": "1.18.0"
+            },
+            {
+              "id": "OpenTelemetry.Exporter.OpenTelemetryProtocol",
+              "resolvedVersion": "1.18.0"
+            },
+            {
+              "id": "OpenTelemetry.Extensions.Hosting",
+              "resolvedVersion": "1.18.0"
+            },
+            {
+              "id": "OpenTelemetry.Instrumentation.AspNetCore",
+              "resolvedVersion": "1.15.2"
+            },
+            {
+              "id": "OpenTelemetry.Instrumentation.Http",
+              "resolvedVersion": "1.15.1"
+            },
+            {
+              "id": "OpenTelemetry.Instrumentation.Runtime",
+              "resolvedVersion": "1.15.1"
+            },
+            {
+              "id": "OpenTelemetry.PersistentStorage.Abstractions",
+              "resolvedVersion": "1.0.3"
+            },
+            {
+              "id": "OpenTelemetry.PersistentStorage.FileSystem",
+              "resolvedVersion": "1.0.3"
+            },
+            {
+              "id": "Perfolizer",
+              "resolvedVersion": "0.6.1"
+            },
+            {
+              "id": "Polly.Core",
+              "resolvedVersion": "8.4.2"
+            },
+            {
+              "id": "Polly.Extensions",
+              "resolvedVersion": "8.4.2"
+            },
+            {
+              "id": "Polly.RateLimiting",
+              "resolvedVersion": "8.4.2"
+            },
+            {
+              "id": "Pragmastat",
+              "resolvedVersion": "3.2.4"
+            },
+            {
+              "id": "RBush.Signed",
+              "resolvedVersion": "4.0.0"
+            },
+            {
+              "id": "Refit",
+              "resolvedVersion": "11.0.1"
+            },
+            {
+              "id": "Refit.HttpClientFactory",
+              "resolvedVersion": "11.0.1"
+            },
+            {
+              "id": "Scalar.AspNetCore",
+              "resolvedVersion": "2.14.14"
+            },
+            {
+              "id": "SixLabors.Fonts",
+              "resolvedVersion": "1.0.0"
+            },
+            {
+              "id": "System.ClientModel",
+              "resolvedVersion": "1.10.0"
+            },
+            {
+              "id": "System.CodeDom",
+              "resolvedVersion": "9.0.5"
+            },
+            {
+              "id": "System.IdentityModel.Tokens.Jwt",
+              "resolvedVersion": "8.19.2"
+            },
+            {
+              "id": "System.IO.Packaging",
+              "resolvedVersion": "8.0.1"
+            },
+            {
+              "id": "System.Management",
+              "resolvedVersion": "9.0.5"
+            },
+            {
+              "id": "System.Memory.Data",
+              "resolvedVersion": "10.0.3"
+            },
+            {
+              "id": "System.Numerics.Tensors",
+              "resolvedVersion": "10.0.8"
+            },
+            {
+              "id": "System.Reflection.TypeExtensions",
+              "resolvedVersion": "4.7.0"
+            },
+            {
+              "id": "System.Security.Cryptography.Pkcs",
+              "resolvedVersion": "10.0.13"
+            },
+            {
+              "id": "System.Security.Cryptography.ProtectedData",
+              "resolvedVersion": "4.5.0"
+            },
+            {
+              "id": "Vogen",
+              "resolvedVersion": "8.0.7"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

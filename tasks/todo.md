@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-12-03] .NET 11 evaluation, Execution 2: shared benchmark harness and smoke
+- **Status:** done
+- **Agent/Owner:** Copilot (shared-harness PR requires squad review)
+- **Description:** On `bench/shared-harness` from verified `origin/main`, implement the reproducible .NET 10 benchmark harness for the approved curation, Community Passport, and Journey candidates using deterministic synthetic data and isolated PostgreSQL/Npgsql. Keep application optimizations, the .NET 11 upgrade, CI fixes, and evaluation results out of the harness branch.
+- **Acceptance:** Pinned .NET 10/EF/Npgsql dependencies; loopback-only disposable PostgreSQL; smoke passes with stable fingerprints and generated artifacts; runner documents the exact full three-run command; no results or raw artifacts in the main-bound harness diff.
+- **Completion Evidence:** Harness commit `303a4c62c000d8dc58193a35942a5fecbb82bd6c` is based on `origin/main` `7684f101ebb3456c57bbb014bdc80b4bafb88a8a`. Clean-tree smoke `smoke-committed` passed on .NET 10.0.14 with four stable sidecars, SQL captured for all three database cases, zero validation failures, and container cleanup verified. The smoke and SHA-256 manifest are recorded on `eval/dotnet-11`; full three-run baseline remains NOT MEASURED.
+
 ## [2026-11-30] .NET 11 evaluation, Execution 1: audit and shortlist (no application edits)
 - **Status:** done
 - **Agent/Owner:** Copilot (human approval gate after this execution)

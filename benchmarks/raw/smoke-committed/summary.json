@@ -1,0 +1,114 @@
+{
+  "PerRun": [
+    {
+      "Run": 1,
+      "Type": "CurationDashboardBenchmark",
+      "Method": "BuildDashboard",
+      "Parameters": "Size=100",
+      "Iterations": 5,
+      "MeanNs": 44935040.0,
+      "P50Ns": 46105900.0,
+      "P95Ns": 52311000.0,
+      "P99Ns": 52311000.0,
+      "MaxNs": 52311000.0,
+      "AllocatedBytesPerOperation": 2778912,
+      "Gen0Per1000Operations": 0.0
+    },
+    {
+      "Run": 1,
+      "Type": "ImpactPreviewBenchmark",
+      "Method": "PreviewCandidates",
+      "Parameters": "SelectedCount=25",
+      "Iterations": 5,
+      "MeanNs": 13825.0,
+      "P50Ns": 13400.0,
+      "P95Ns": 15856.25,
+      "P99Ns": 15856.25,
+      "MaxNs": 15856.25,
+      "AllocatedBytesPerOperation": 4622,
+      "Gen0Per1000Operations": 0.0
+    },
+    {
+      "Run": 1,
+      "Type": "JourneyDashboardBenchmark",
+      "Method": "BuildDashboard",
+      "Parameters": "Size=100",
+      "Iterations": 5,
+      "MeanNs": 14422880.0,
+      "P50Ns": 14216400.0,
+      "P95Ns": 15896800.0,
+      "P99Ns": 15896800.0,
+      "MaxNs": 15896800.0,
+      "AllocatedBytesPerOperation": 1095152,
+      "Gen0Per1000Operations": 0.0
+    },
+    {
+      "Run": 1,
+      "Type": "PassportBuildBenchmark",
+      "Method": "BuildPassport",
+      "Parameters": "Size=100",
+      "Iterations": 5,
+      "MeanNs": 20217430.0,
+      "P50Ns": 20009750.0,
+      "P95Ns": 23192250.0,
+      "P99Ns": 23192250.0,
+      "MaxNs": 23192250.0,
+      "AllocatedBytesPerOperation": 348680,
+      "Gen0Per1000Operations": 0.0
+    }
+  ],
+  "Aggregate": [
+    {
+      "Benchmark": "CurationDashboardBenchmark|BuildDashboard|Size=100",
+      "Runs": 1,
+      "Iterations": 5,
+      "PooledP50Ns": 46105900.0,
+      "PooledP95Ns": 52311000.0,
+      "PooledP99Ns": 52311000.0,
+      "MinRunP50Ns": 46105900.0,
+      "MaxRunP50Ns": 46105900.0,
+      "AllocatedBytesPerOperation": [
+        2778912
+      ]
+    },
+    {
+      "Benchmark": "ImpactPreviewBenchmark|PreviewCandidates|SelectedCount=25",
+      "Runs": 1,
+      "Iterations": 5,
+      "PooledP50Ns": 13400.0,
+      "PooledP95Ns": 15856.25,
+      "PooledP99Ns": 15856.25,
+      "MinRunP50Ns": 13400.0,
+      "MaxRunP50Ns": 13400.0,
+      "AllocatedBytesPerOperation": [
+        4622
+      ]
+    },
+    {
+      "Benchmark": "JourneyDashboardBenchmark|BuildDashboard|Size=100",
+      "Runs": 1,
+      "Iterations": 5,
+      "PooledP50Ns": 14216400.0,
+      "PooledP95Ns": 15896800.0,
+      "PooledP99Ns": 15896800.0,
+      "MinRunP50Ns": 14216400.0,
+      "MaxRunP50Ns": 14216400.0,
+      "AllocatedBytesPerOperation": [
+        1095152
+      ]
+    },
+    {
+      "Benchmark": "PassportBuildBenchmark|BuildPassport|Size=100",
+      "Runs": 1,
+      "Iterations": 5,
+      "PooledP50Ns": 20009750.0,
+      "PooledP95Ns": 23192250.0,
+      "PooledP99Ns": 23192250.0,
+      "MinRunP50Ns": 20009750.0,
+      "MaxRunP50Ns": 20009750.0,
+      "AllocatedBytesPerOperation": [
+        348680
+      ]
+    }
+  ]
+}
