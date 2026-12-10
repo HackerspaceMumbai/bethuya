@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-12-10] Fix GitHub Actions missing workflow permissions alert (#1)
+- **Status:** done
+- **Agent/Owner:** Antigravity
+- **Description:** Add explicit least-privilege `permissions` block (`contents: read`) to `.github/workflows/ci.yml` to resolve GitHub code scanning alert #1 (`actions/missing-workflow-permissions`).
+- **Acceptance:** `.github/workflows/ci.yml` defines explicit top-level `permissions: contents: read`, and both `build-and-test` and `e2e` jobs only require `contents: read`.
+- **Completion Evidence:** Inspected alert #1 via `gh api repos/HackerspaceMumbai/bethuya/code-scanning/alerts/1` (rule `actions/missing-workflow-permissions`, targeting `.github/workflows/ci.yml` lines 11–42) and verified all other workflow files in `.github/workflows/` already define top-level `permissions`. Added top-level `permissions: contents: read` to `.github/workflows/ci.yml` (covering both `build-and-test` and `e2e` jobs) and verified via `git diff` and file inspection.
+
 ## [2026-11-30] Address multiple-speaker PR feedback
 - **Status:** done
 - **Agent/Owner:** Copilot
