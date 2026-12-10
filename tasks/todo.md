@@ -23,6 +23,13 @@ All work items must be added here **before** writing code (plan-first protocol).
 
 ## Active Tasks
 
+## [2026-12-10] Fix invalid secrets context in security-scan workflow
+- **Status:** done
+- **Agent/Owner:** Antigravity
+- **Description:** Replace direct `secrets.GITLEAKS_LICENSE` references in step `if:` conditions in `.github/workflows/security-scan.yml` with a job-level boolean `env.HAS_GITLEAKS_LICENSE` flag so GitHub Actions parses the workflow cleanly.
+- **Acceptance:** `.github/workflows/security-scan.yml` has no `secrets` references in `if:` conditions, preserves licensed vs license-free fallback branching, and pushes cleanly without workflow-file validation errors.
+- **Completion Evidence:** Moved `secrets.GITLEAKS_LICENSE != ''` into `jobs.gitleaks.env.HAS_GITLEAKS_LICENSE` and updated both step `if:` conditions to check `env.HAS_GITLEAKS_LICENSE == 'true'` / `env.HAS_GITLEAKS_LICENSE != 'true'`. Verified all other `.github/workflows/*.yml` files do not reference `secrets.` in `if:` expressions.
+
 ## [2026-12-10] Fix GitHub Actions missing workflow permissions alert (#1)
 - **Status:** done
 - **Agent/Owner:** Antigravity
