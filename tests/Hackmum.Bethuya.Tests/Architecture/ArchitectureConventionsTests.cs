@@ -267,6 +267,126 @@ public sealed partial class ArchitectureConventionsTests
         }
     }
 
+    [Test]
+    public async Task MauiShell_PreloadsSameSharedJsScriptsAsWebAppShell()
+    {
+        var webAppRazor = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Bethuya.Hybrid/Bethuya.Hybrid.Web/Components/App.razor"));
+        var mauiIndex = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Bethuya.Hybrid/Bethuya.Hybrid/wwwroot/index.html"));
+
+        var webScripts = SharedJsScriptRegex().Matches(webAppRazor)
+            .Select(m => m.Groups[1].Value)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var mauiScripts = SharedJsScriptRegex().Matches(mauiIndex)
+            .Select(m => m.Groups[1].Value)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        await Assert.That(webScripts).IsNotEmpty();
+        await Assert.That(mauiScripts).IsEquivalentTo(webScripts);
+    }
+
+    [Test]
+    public async Task ProductionCode_DoesNotCallEnsureCreated()
+    {
+        var violations = new List<string>();
+        foreach (var file in EnumerateFiles("src", "*.cs"))
+        {
+            var content = await File.ReadAllTextAsync(file);
+            if (EnsureCreatedRegex().IsMatch(content))
+            {
+                violations.Add(RelativePath(file));
+            }
+        }
+
+        await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
+    public async Task AppHost_ResourceNamesDoNotContainConsecutiveHyphens()
+    {
+        var violations = new List<string>();
+        foreach (var file in EnumerateFiles("AppHost", "*.cs"))
+        {
+            var content = await File.ReadAllTextAsync(file);
+            foreach (Match match in AspireResourceNameRegex().Matches(content))
+            {
+                var method = match.Groups[1].Value;
+                var name = match.Groups[2].Value;
+                if (name.Contains("--", StringComparison.Ordinal))
+                {
+                    violations.Add($"{RelativePath(file)}: {method}(\"{name}\")");
+                }
+            }
+        }
+
+        await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
+    public async Task SharedRefitRoutes_MatchBackendEndpoints()
+    {
+        var backendRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in EnumerateFiles("src/Hackmum.Bethuya.Backend/Endpoints", "*.cs"))
+        {
+            var content = await File.ReadAllTextAsync(file);
+            var groupPrefixes = MapGroupRegex().Matches(content)
+                .Select(m => m.Groups[1].Value.TrimEnd('/'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (Match match in MapHttpVerbRegex().Matches(content))
+            {
+                var receiver = match.Groups[1].Value;
+                var verb = match.Groups[2].Value.ToUpperInvariant();
+                var route = match.Groups[3].Value;
+
+                if (route.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) || string.Equals(receiver, "app", StringComparison.Ordinal))
+                {
+                    backendRoutes.Add($"{verb} {NormalizeRouteTemplate(route)}");
+                }
+                else
+                {
+                    foreach (var prefix in groupPrefixes)
+                    {
+                        var combined = route == "/" ? prefix : $"{prefix}{route}";
+                        backendRoutes.Add($"{verb} {NormalizeRouteTemplate(combined)}");
+                    }
+                }
+            }
+        }
+
+        var missing = new List<string>();
+        foreach (var file in EnumerateFiles("src/Bethuya.Hybrid/Bethuya.Hybrid.Shared", "*.cs"))
+        {
+            var content = await File.ReadAllTextAsync(file);
+            foreach (Match match in RefitRouteRegex().Matches(content))
+            {
+                var verb = match.Groups[1].Value.ToUpperInvariant();
+                var route = NormalizeRouteTemplate(match.Groups[2].Value);
+                var key = $"{verb} {route}";
+                if (!backendRoutes.Contains(key))
+                {
+                    missing.Add($"{RelativePath(file)}: {key}");
+                }
+            }
+        }
+
+        await Assert.That(missing).IsEmpty();
+    }
+
+    private static string NormalizeRouteTemplate(string route)
+    {
+        // Strip route constraints (e.g. {eventId:guid} -> {}) and normalize parameter names to {}.
+        var trimmed = route.TrimEnd('/');
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return "/";
+        }
+
+        return RouteParamRegex().Replace(trimmed, "{}");
+    }
+
     private static bool HasCaptureUnmatchedValuesParameter(Type type)
     {
         var current = type;
@@ -320,4 +440,26 @@ public sealed partial class ArchitectureConventionsTests
 
     [GeneratedRegex(@"\.WithEnvironment\([^)]*,\s*(?:true|false)\s*\)")]
     private static partial Regex BoolEnvLiteralRegex();
+
+    [GeneratedRegex(@"<script\s+src=""(_content/Bethuya\.Hybrid\.Shared/js/[^""]+)""")]
+    private static partial Regex SharedJsScriptRegex();
+
+    [GeneratedRegex(@"\.EnsureCreated(?:Async)?\s*\(")]
+    private static partial Regex EnsureCreatedRegex();
+
+    // Excludes AddBridgedSecret intentionally: Key Vault secret names use '--' separators.
+    [GeneratedRegex(@"\.(AddDotnetProject|AddPostgres|AddDatabase|AddKeycloak|AddFoundry|AddAzureContainerAppEnvironment|AddAzureKeyVault|AddParameter)\s*\(\s*""([^""]+)""")]
+    private static partial Regex AspireResourceNameRegex();
+
+    [GeneratedRegex(@"MapGroup\(""([^""]+)""")]
+    private static partial Regex MapGroupRegex();
+
+    [GeneratedRegex(@"\b(app|group|\w+)\.Map(Get|Post|Put|Delete|Patch)\(""([^""]+)""")]
+    private static partial Regex MapHttpVerbRegex();
+
+    [GeneratedRegex(@"\[(Get|Post|Put|Delete|Patch)\(""([^""]+)""\)\]")]
+    private static partial Regex RefitRouteRegex();
+
+    [GeneratedRegex(@"\{[^}]+\}")]
+    private static partial Regex RouteParamRegex();
 }
