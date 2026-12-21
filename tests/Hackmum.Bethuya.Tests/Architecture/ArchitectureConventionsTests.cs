@@ -288,6 +288,75 @@ public sealed partial class ArchitectureConventionsTests
     }
 
     [Test]
+    public async Task TransactionScopeHelper_DoesNotInheritAssignmentFromClosedSiblingMethod()
+    {
+        const string sample = """
+            void Good()
+            {
+                var strategy = db.Database.CreateExecutionStrategy();
+                strategy.ExecuteAsync(async () => { await db.SaveChangesAsync(ct); });
+            }
+            void Bad()
+            {
+                strategy.ExecuteAsync(async () =>
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                });
+            }
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_SkipsLambdaInsideStateArgument()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(
+                new Ctx { Log = () => { } },
+                async (s, ct) =>
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_SkipsCommentsBetweenArrowAndBody()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () => /* retry */ {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_IgnoresEqualityChecksAfterAssignment()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            if (strategy == null) throw new InvalidOperationException();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
     [Arguments("using var c = new HttpClient();", true)]
     [Arguments("using var c = new System.Net.Http.HttpClient();", true)]
     [Arguments("HttpClient client = new();", true)]
@@ -623,30 +692,280 @@ public sealed partial class ArchitectureConventionsTests
 
     private static int FindLambdaBodyOpenBrace(string content, int startIndex, int endExclusive)
     {
-        var searchFrom = startIndex;
-        while (searchFrom < endExclusive)
+        // Split at top-level commas so nested lambdas inside state initializers (e.g. new Ctx { Log = () => { } })
+        // cannot shadow the operation callback argument.
+        var argStart = startIndex;
+        var parenDepth = 0;
+        var braceDepth = 0;
+        var bracketDepth = 0;
+        var inString = false;
+        var inVerbatimString = false;
+        var rawQuoteCount = 0;
+        var inChar = false;
+        var inLineComment = false;
+        var inBlockComment = false;
+
+        for (var i = startIndex; i <= endExclusive; i++)
         {
-            var arrowIdx = content.IndexOf("=>", searchFrom, endExclusive - searchFrom, StringComparison.Ordinal);
-            if (arrowIdx < 0)
+            var atEnd = i == endExclusive;
+            var ch = atEnd ? ',' : content[i];
+            var next = !atEnd && i + 1 < endExclusive ? content[i + 1] : '\0';
+
+            if (!atEnd)
             {
-                return -1;
+                if (inLineComment)
+                {
+                    if (ch == '\n')
+                    {
+                        inLineComment = false;
+                    }
+
+                    continue;
+                }
+
+                if (inBlockComment)
+                {
+                    if (ch == '*' && next == '/')
+                    {
+                        inBlockComment = false;
+                        i++;
+                    }
+
+                    continue;
+                }
+
+                if (rawQuoteCount > 0)
+                {
+                    if (ch == '"')
+                    {
+                        var run = CountConsecutiveQuotes(content, i);
+                        if (run >= rawQuoteCount)
+                        {
+                            i += rawQuoteCount - 1;
+                            rawQuoteCount = 0;
+                        }
+                        else
+                        {
+                            i += run - 1;
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (inVerbatimString)
+                {
+                    if (ch == '"')
+                    {
+                        if (next == '"')
+                        {
+                            i++;
+                        }
+                        else
+                        {
+                            inVerbatimString = false;
+                        }
+                    }
+
+                    continue;
+                }
+
+                if (inString)
+                {
+                    if (ch == '\\')
+                    {
+                        i++;
+                    }
+                    else if (ch == '"')
+                    {
+                        inString = false;
+                    }
+
+                    continue;
+                }
+
+                if (inChar)
+                {
+                    if (ch == '\\')
+                    {
+                        i++;
+                    }
+                    else if (ch == '\'')
+                    {
+                        inChar = false;
+                    }
+
+                    continue;
+                }
+
+                if (ch == '/' && next == '/')
+                {
+                    inLineComment = true;
+                    i++;
+                    continue;
+                }
+
+                if (ch == '/' && next == '*')
+                {
+                    inBlockComment = true;
+                    i++;
+                    continue;
+                }
+
+                if (ch == '@' && next == '"')
+                {
+                    inVerbatimString = true;
+                    i++;
+                    continue;
+                }
+
+                if (ch == '"')
+                {
+                    var run = CountConsecutiveQuotes(content, i);
+                    if (run >= 3)
+                    {
+                        rawQuoteCount = run;
+                        i += run - 1;
+                    }
+                    else
+                    {
+                        inString = true;
+                    }
+
+                    continue;
+                }
+
+                if (ch == '\'')
+                {
+                    inChar = true;
+                    continue;
+                }
+
+                if (ch == '(') { parenDepth++; continue; }
+                if (ch == ')') { parenDepth--; continue; }
+                if (ch == '{') { braceDepth++; continue; }
+                if (ch == '}') { braceDepth--; continue; }
+                if (ch == '[') { bracketDepth++; continue; }
+                if (ch == ']') { bracketDepth--; continue; }
             }
 
-            var braceIdx = arrowIdx + 2;
-            while (braceIdx < endExclusive && char.IsWhiteSpace(content[braceIdx]))
+            if (ch == ',' && parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
             {
-                braceIdx++;
-            }
+                var brace = FindTopLevelLambdaBraceInArgument(content, argStart, i);
+                if (brace >= 0)
+                {
+                    return brace;
+                }
 
-            if (braceIdx < endExclusive && content[braceIdx] == '{')
-            {
-                return braceIdx;
+                argStart = i + 1;
             }
-
-            searchFrom = arrowIdx + 2;
         }
 
         return -1;
+    }
+
+    private static int FindTopLevelLambdaBraceInArgument(string content, int startIndex, int endExclusive)
+    {
+        var parenDepth = 0;
+        var braceDepth = 0;
+        var bracketDepth = 0;
+
+        for (var i = startIndex; i < endExclusive - 1; i++)
+        {
+            var ch = content[i];
+            var next = content[i + 1];
+
+            if (ch == '/' && next == '/')
+            {
+                var nl = content.IndexOf('\n', i + 2);
+                if (nl < 0 || nl >= endExclusive) { return -1; }
+                i = nl;
+                continue;
+            }
+
+            if (ch == '/' && next == '*')
+            {
+                var close = content.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                if (close < 0 || close >= endExclusive) { return -1; }
+                i = close + 1;
+                continue;
+            }
+
+            if (ch == '(') { parenDepth++; continue; }
+            if (ch == ')') { parenDepth--; continue; }
+            if (ch == '{') { braceDepth++; continue; }
+            if (ch == '}') { braceDepth--; continue; }
+            if (ch == '[') { bracketDepth++; continue; }
+            if (ch == ']') { bracketDepth--; continue; }
+
+            if (ch == '=' && next == '>' && parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
+            {
+                var braceIdx = SkipWhitespaceAndComments(content, i + 2, endExclusive);
+                return braceIdx < endExclusive && content[braceIdx] == '{' ? braceIdx : -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int SkipWhitespaceAndComments(string content, int index, int endExclusive)
+    {
+        var i = index;
+        while (i < endExclusive)
+        {
+            if (char.IsWhiteSpace(content[i]))
+            {
+                i++;
+                continue;
+            }
+
+            if (i + 1 < endExclusive && content[i] == '/' && content[i + 1] == '/')
+            {
+                var nl = content.IndexOf('\n', i + 2);
+                i = nl < 0 ? endExclusive : nl + 1;
+                continue;
+            }
+
+            if (i + 1 < endExclusive && content[i] == '/' && content[i + 1] == '*')
+            {
+                var close = content.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = close < 0 ? endExclusive : close + 2;
+                continue;
+            }
+
+            break;
+        }
+
+        return i;
+    }
+
+    private static bool IsInScopeOf(string content, int declarationIndex, int usageIndex)
+    {
+        if (declarationIndex >= usageIndex)
+        {
+            return false;
+        }
+
+        // Every '{' opened after declarationIndex must not drop depth below 0 before usageIndex,
+        // otherwise declarationIndex lived in a sibling block that already closed.
+        var depth = 0;
+        for (var i = declarationIndex; i < usageIndex; i++)
+        {
+            if (content[i] == '{')
+            {
+                depth++;
+            }
+            else if (content[i] == '}')
+            {
+                depth--;
+                if (depth < 0)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static bool HasExecutionStrategyReceiver(
@@ -688,9 +1007,11 @@ public sealed partial class ArchitectureConventionsTests
             return false;
         }
 
-        // Check only the most recent assignment to this receiver variable before ExecuteAsync(.
+        // Check only the most recent in-scope assignment to this receiver variable before ExecuteAsync(.
         var latestAssignment = assignments
-            .Where(a => a.Index < executeAsyncIndex && string.Equals(a.VarName, receiverName, StringComparison.Ordinal))
+            .Where(a => a.Index < executeAsyncIndex
+                && string.Equals(a.VarName, receiverName, StringComparison.Ordinal)
+                && IsInScopeOf(content, a.Index, executeAsyncIndex))
             .LastOrDefault();
 
         return latestAssignment.Rhs is not null
@@ -960,7 +1281,8 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(|\b(?:System\.Net\.Http\.)?HttpClient\s+\w+\s*=\s*new\s*\(")]
     private static partial Regex RawHttpClientRegex();
 
-    [GeneratedRegex(@"\b(?:var|IExecutionStrategy|\w+\s+)?(\w+)\s*=\s*([^;]+);")]
+    // Exclude equality/relational operators ('==', '!=', '<=', '>=') and lambda arrows ('=>').
+    [GeneratedRegex(@"\b(?:var|IExecutionStrategy|\w+\s+)?(\w+)\s*(?<![=!<>])=(?![=>])\s*([^;]+);")]
     private static partial Regex VariableAssignmentRegex();
 
     [GeneratedRegex(@"\bCreateExecutionStrategy\s*\(\s*\)\s*$")]
