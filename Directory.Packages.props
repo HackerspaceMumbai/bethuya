@@ -70,6 +70,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.13" />
     <!-- Testing - TUnit (not xUnit/NUnit per project standards) -->
     <PackageVersion Include="TUnit" Version="1.51.0" />
+    <!-- Roslyn syntax parsing for architecture convention tests -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <!-- Aspire integration testing - DistributedApplicationTestingBuilder -->
     <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.0" />
     <!-- Respawn - fast DB cleanup between integration tests (Postgres adapter) -->

@@ -2,12 +2,16 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using BlazorBlueprint.Components;
 using Microsoft.AspNetCore.Components;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace Hackmum.Bethuya.Tests.Architecture;
 
 /// <summary>
 /// Executable architecture and repository convention checks replacing duplicated prose rules
 /// in AGENTS.md, CLAUDE.md, .github/copilot-instructions.md, and stale skills.
+/// Uses Roslyn (<see cref="CSharpSyntaxTree"/>) for C# structural checks.
 /// </summary>
 public sealed partial class ArchitectureConventionsTests
 {
@@ -127,13 +131,24 @@ public sealed partial class ArchitectureConventionsTests
         foreach (var file in EnumerateFiles("src", "*.cs"))
         {
             var content = await File.ReadAllTextAsync(file);
-            if (RawHttpClientRegex().IsMatch(content))
+            if (HasRawHttpClientInstantiation(content))
             {
                 violations.Add(RelativePath(file));
             }
         }
 
         await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("using var c = new HttpClient();", true)]
+    [Arguments("using var c = new System.Net.Http.HttpClient();", true)]
+    [Arguments("HttpClient client = new();", true)]
+    [Arguments("System.Net.Http.HttpClient client = new(handler);", true)]
+    [Arguments("var client = factory.CreateClient();", false)]
+    public async Task RawHttpClientHelper_DetectsDirectAndTargetTypedConstruction(string code, bool expectedViolation)
+    {
+        await Assert.That(HasRawHttpClientInstantiation(code)).IsEqualTo(expectedViolation);
     }
 
     [Test]
@@ -157,214 +172,135 @@ public sealed partial class ArchitectureConventionsTests
     public async Task TransactionScopeHelper_FlagsUnwrappedTransactionEvenWhenStrategyExists()
     {
         const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
+            void M()
             {
-                await db.SaveChangesAsync(ct);
-            });
-            await using var tx = await db.Database.BeginTransactionAsync(ct);
+                var strategy = db.Database.CreateExecutionStrategy();
+                await strategy.ExecuteAsync(async () =>
+                {
+                    await db.SaveChangesAsync(ct);
+                });
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            }
             """;
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
+        await Assert.That(FindUnwrappedBeginTransactions(sample).Count).IsEqualTo(1);
     }
 
     [Test]
     public async Task TransactionScopeHelper_IgnoresBraceAfterExpressionLambda()
     {
         const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async ct => await db.SaveChangesAsync(ct));
-            if (useTx)
+            void M()
             {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                var strategy = db.Database.CreateExecutionStrategy();
+                await strategy.ExecuteAsync(async ct => await db.SaveChangesAsync(ct));
+                if (useTx)
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                }
             }
             """;
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
+        await Assert.That(FindUnwrappedBeginTransactions(sample).Count).IsEqualTo(1);
     }
 
     [Test]
     public async Task TransactionScopeHelper_RequiresExecutionStrategyReceiver()
     {
         const string sample = """
-            // strategy comment must not satisfy a non-strategy receiver
-            await queue.ExecuteAsync(async () =>
+            void M()
             {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-            });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_SkipsCharLiteralBraces()
-    {
-        const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                var marker = '}';
-                _ = marker;
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-            });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_ScopesStrategyAssignmentToCurrentReceiver()
-    {
-        const string sample = """
-            void Good()
-            {
-                var strategy = db.Database.CreateExecutionStrategy();
-                strategy.ExecuteAsync(async () => { await db.SaveChangesAsync(ct); });
-            }
-            void Bad()
-            {
-                var strategy = queue;
-                strategy.ExecuteAsync(async () =>
+                // strategy comment must not satisfy a non-strategy receiver
+                await queue.ExecuteAsync(async () =>
                 {
                     await using var tx = await db.Database.BeginTransactionAsync(ct);
                 });
             }
             """;
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
+        await Assert.That(FindUnwrappedBeginTransactions(sample).Count).IsEqualTo(1);
     }
 
     [Test]
-    public async Task TransactionScopeHelper_SkipsRawStringLiteralDelimiters()
+    public async Task TransactionScopeHelper_SkipsCharLiteralAndRawStringDelimiters()
     {
         var sample =
-            "var strategy = db.Database.CreateExecutionStrategy();\n" +
-            "await strategy.ExecuteAsync(async () =>\n" +
+            "void M()\n" +
             "{\n" +
-            "    var text = \"\"\"say \")\" now\"\"\";\n" +
-            "    _ = text;\n" +
-            "    await using var tx = await db.Database.BeginTransactionAsync(ct);\n" +
-            "});\n";
+            "    var strategy = db.Database.CreateExecutionStrategy();\n" +
+            "    var marker = '}';\n" +
+            "    _ = marker;\n" +
+            "    await strategy.ExecuteAsync(async () =>\n" +
+            "    {\n" +
+            "        var text = \"\"\"say \")\" now\"\"\";\n" +
+            "        _ = text;\n" +
+            "        await using var tx = await db.Database.BeginTransactionAsync(ct);\n" +
+            "    });\n" +
+            "}\n";
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
+        await Assert.That(FindUnwrappedBeginTransactions(sample)).IsEmpty();
     }
 
     [Test]
-    public async Task TransactionScopeHelper_SelectsLambdaBodyNotStateInitializer()
+    public async Task TransactionScopeHelper_HandlesParenthesizedLambdaAndInnerBlockAssignment()
     {
         const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(
-                new Ctx { Tx = db.Database.BeginTransactionAsync(ct) },
-                async (s, ct) =>
-                {
-                    await s.Work(ct);
-                });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_AllowsWhitespaceInDirectCreateExecutionStrategy()
-    {
-        const string sample = """
-            await db.Database.CreateExecutionStrategy( ).ExecuteAsync(async () =>
+            void M()
             {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-            });
+                IExecutionStrategy strategy;
+                {
+                    strategy = db.Database.CreateExecutionStrategy();
+                }
+                if (strategy == null) throw new InvalidOperationException();
+                await strategy.ExecuteAsync((async () => /* retry */
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                }));
+            }
             """;
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
+        await Assert.That(FindUnwrappedBeginTransactions(sample)).IsEmpty();
     }
 
     [Test]
-    public async Task TransactionScopeHelper_DoesNotInheritAssignmentFromClosedSiblingMethod()
+    public async Task TransactionScopeHelper_DistinguishesStateInitializerAndSiblingMethods()
     {
         const string sample = """
             void Good()
             {
                 var strategy = db.Database.CreateExecutionStrategy();
-                strategy.ExecuteAsync(async () => { await db.SaveChangesAsync(ct); });
+                await strategy.ExecuteAsync(
+                    new Ctx { Log = () => { } },
+                    async (s, ct) =>
+                    {
+                        await using var tx = await db.Database.BeginTransactionAsync(ct);
+                    });
             }
-            void Bad()
+            void BadInitializer()
             {
-                strategy.ExecuteAsync(async () =>
+                var strategy = db.Database.CreateExecutionStrategy();
+                await strategy.ExecuteAsync(
+                    new Ctx { Tx = db.Database.BeginTransactionAsync(ct) },
+                    async (s, ct) => { await s.Work(ct); });
+            }
+            void BadSibling()
+            {
+                await strategy.ExecuteAsync(async () =>
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                });
+            }
+            void BadWrapper()
+            {
+                var strategy = Wrap(db.Database.CreateExecutionStrategy());
+                await strategy.ExecuteAsync(async () =>
                 {
                     await using var tx = await db.Database.BeginTransactionAsync(ct);
                 });
             }
             """;
 
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped.Count).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_SkipsLambdaInsideStateArgument()
-    {
-        const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(
-                new Ctx { Log = () => { } },
-                async (s, ct) =>
-                {
-                    await using var tx = await db.Database.BeginTransactionAsync(ct);
-                });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_SkipsCommentsBetweenArrowAndBody()
-    {
-        const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () => /* retry */ {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-            });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
-    }
-
-    [Test]
-    public async Task TransactionScopeHelper_IgnoresEqualityChecksAfterAssignment()
-    {
-        const string sample = """
-            var strategy = db.Database.CreateExecutionStrategy();
-            if (strategy == null) throw new InvalidOperationException();
-            await strategy.ExecuteAsync(async () =>
-            {
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-            });
-            """;
-
-        var unwrapped = FindUnwrappedBeginTransactions(sample);
-        await Assert.That(unwrapped).IsEmpty();
-    }
-
-    [Test]
-    [Arguments("using var c = new HttpClient();", true)]
-    [Arguments("using var c = new System.Net.Http.HttpClient();", true)]
-    [Arguments("HttpClient client = new();", true)]
-    [Arguments("System.Net.Http.HttpClient client = new(handler);", true)]
-    [Arguments("var client = factory.CreateClient();", false)]
-    public async Task RawHttpClientRegex_DetectsTargetTypedConstruction(string code, bool expectedViolation)
-    {
-        await Assert.That(RawHttpClientRegex().IsMatch(code)).IsEqualTo(expectedViolation);
+        await Assert.That(FindUnwrappedBeginTransactions(sample).Count).IsEqualTo(3);
     }
 
     [Test]
@@ -483,14 +419,20 @@ public sealed partial class ArchitectureConventionsTests
     [Test]
     public async Task AppHost_GuardsDevOnlyResourcesAndAvoidsBooleanEnvLiterals()
     {
-        var appHostPath = RepoPath("AppHost/AppHost/AppHost.cs");
-        var content = await File.ReadAllTextAsync(appHostPath);
+        var content = await File.ReadAllTextAsync(RepoPath("AppHost/AppHost/AppHost.cs"));
+        var root = CSharpSyntaxTree.ParseText(content).GetRoot();
 
         // No raw boolean literals passed to WithEnvironment (breaks ACA Bicep ProcessValue).
-        var boolEnvMatches = BoolEnvLiteralRegex().Matches(content);
-        await Assert.That(boolEnvMatches.Count).IsEqualTo(0);
+        var boolEnvCalls = root.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(inv => GetInvokedMethodName(inv) == "WithEnvironment"
+                && inv.ArgumentList.Arguments.Any(arg =>
+                    arg.Expression.IsKind(SyntaxKind.TrueLiteralExpression)
+                    || arg.Expression.IsKind(SyntaxKind.FalseLiteralExpression)))
+            .ToList();
+        await Assert.That(boolEnvCalls).IsEmpty();
 
-        var unguarded = FindUnguardedDevOnlyResources(content, [".AddKeycloak(", ".AddScalarApiReference("]);
+        var unguarded = FindUnguardedDevOnlyResources(content, ["AddKeycloak", "AddScalarApiReference"]);
         await Assert.That(unguarded).IsEmpty();
     }
 
@@ -505,9 +447,9 @@ public sealed partial class ArchitectureConventionsTests
             builder.AddScalarApiReference().WithApiReference(backend);
             """;
 
-        var unguarded = FindUnguardedDevOnlyResources(sample, [".AddKeycloak(", ".AddScalarApiReference("]);
+        var unguarded = FindUnguardedDevOnlyResources(sample, ["AddKeycloak", "AddScalarApiReference"]);
         await Assert.That(unguarded.Count).IsEqualTo(1);
-        await Assert.That(unguarded[0]).Contains(".AddScalarApiReference(");
+        await Assert.That(unguarded[0]).Contains("AddScalarApiReference");
     }
 
     [Test]
@@ -535,8 +477,11 @@ public sealed partial class ArchitectureConventionsTests
         var violations = new List<string>();
         foreach (var file in EnumerateFiles("src", "*.cs"))
         {
-            var content = await File.ReadAllTextAsync(file);
-            if (EnsureCreatedRegex().IsMatch(content))
+            var root = CSharpSyntaxTree.ParseText(await File.ReadAllTextAsync(file)).GetRoot();
+            var hasEnsureCreated = root.DescendantNodes()
+                .OfType<InvocationExpressionSyntax>()
+                .Any(inv => GetInvokedMethodName(inv) is "EnsureCreated" or "EnsureCreatedAsync");
+            if (hasEnsureCreated)
             {
                 violations.Add(RelativePath(file));
             }
@@ -623,6 +568,167 @@ public sealed partial class ArchitectureConventionsTests
         await Assert.That(missing).IsEmpty();
     }
 
+    private static bool HasRawHttpClientInstantiation(string source)
+    {
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+
+        var explicitNew = root.DescendantNodes()
+            .OfType<ObjectCreationExpressionSyntax>()
+            .Any(o => IsHttpClientType(o.Type));
+
+        var targetTypedNew = root.DescendantNodes()
+            .OfType<ImplicitObjectCreationExpressionSyntax>()
+            .Any(o =>
+            {
+                var declarator = o.Ancestors().OfType<VariableDeclaratorSyntax>().FirstOrDefault();
+                return declarator?.Parent is VariableDeclarationSyntax decl && IsHttpClientType(decl.Type);
+            });
+
+        return explicitNew || targetTypedNew;
+    }
+
+    private static bool IsHttpClientType(TypeSyntax type) =>
+        type switch
+        {
+            IdentifierNameSyntax id => id.Identifier.Text == "HttpClient",
+            QualifiedNameSyntax q => q.Right.Identifier.Text == "HttpClient",
+            _ => false
+        };
+
+    private static List<int> FindUnwrappedBeginTransactions(string source)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var root = tree.GetRoot();
+
+        return root.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(inv => GetInvokedMethodName(inv) == "BeginTransactionAsync")
+            .Where(inv => !IsInsideStrategyExecuteAsync(inv))
+            .Select(inv => inv.GetLocation().GetLineSpan().StartLinePosition.Line + 1)
+            .ToList();
+    }
+
+    private static bool IsInsideStrategyExecuteAsync(InvocationExpressionSyntax beginTx)
+    {
+        // Walk up through enclosing lambdas; accept only if a lambda is the operation argument of a strategy ExecuteAsync call.
+        foreach (var lambda in beginTx.Ancestors().OfType<LambdaExpressionSyntax>())
+        {
+            var arg = GetEnclosingArgument(lambda);
+            if (arg?.Parent is not ArgumentListSyntax argList
+                || argList.Parent is not InvocationExpressionSyntax executeCall
+                || GetInvokedMethodName(executeCall) != "ExecuteAsync")
+            {
+                continue;
+            }
+
+            if (executeCall.Expression is MemberAccessExpressionSyntax access
+                && IsExecutionStrategyExpression(access.Expression, executeCall))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static ArgumentSyntax? GetEnclosingArgument(ExpressionSyntax expression)
+    {
+        SyntaxNode current = expression;
+        while (current.Parent is ParenthesizedExpressionSyntax or CastExpressionSyntax)
+        {
+            current = current.Parent;
+        }
+
+        return current.Parent as ArgumentSyntax;
+    }
+
+    private static bool IsExecutionStrategyExpression(ExpressionSyntax receiver, InvocationExpressionSyntax usageSite)
+    {
+        if (IsDirectCreateExecutionStrategyCall(receiver))
+        {
+            return true;
+        }
+
+        if (receiver is not IdentifierNameSyntax identifier)
+        {
+            return false;
+        }
+
+        var name = identifier.Identifier.Text;
+        var container = usageSite.Ancestors()
+            .FirstOrDefault(n => n is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or CompilationUnitSyntax);
+        if (container is null)
+        {
+            return false;
+        }
+
+        // Most recent initializer or assignment to `name` in the same method/local-function scope before `usageSite`.
+        ExpressionSyntax? latestRhs = null;
+        var latestPos = -1;
+
+        foreach (var node in container.DescendantNodes())
+        {
+            if (node.SpanStart >= usageSite.SpanStart)
+            {
+                break;
+            }
+
+            if (node is VariableDeclaratorSyntax declarator
+                && declarator.Identifier.Text == name
+                && declarator.Initializer is not null)
+            {
+                latestRhs = declarator.Initializer.Value;
+                latestPos = node.SpanStart;
+            }
+            else if (node is AssignmentExpressionSyntax assignment
+                && assignment.Left is IdentifierNameSyntax leftId
+                && leftId.Identifier.Text == name
+                && node.SpanStart > latestPos)
+            {
+                latestRhs = assignment.Right;
+                latestPos = node.SpanStart;
+            }
+        }
+
+        return latestRhs is not null && IsDirectCreateExecutionStrategyCall(latestRhs);
+    }
+
+    private static bool IsDirectCreateExecutionStrategyCall(ExpressionSyntax expression)
+    {
+        while (expression is ParenthesizedExpressionSyntax paren)
+        {
+            expression = paren.Expression;
+        }
+
+        return expression is InvocationExpressionSyntax inv
+            && GetInvokedMethodName(inv) == "CreateExecutionStrategy";
+    }
+
+    private static List<string> FindUnguardedDevOnlyResources(string source, string[] resourceMethodNames)
+    {
+        var tree = CSharpSyntaxTree.ParseText(source);
+        var root = tree.GetRoot();
+        var targets = resourceMethodNames.ToHashSet(StringComparer.Ordinal);
+
+        return root.DescendantNodes()
+            .OfType<InvocationExpressionSyntax>()
+            .Where(inv => targets.Contains(GetInvokedMethodName(inv) ?? string.Empty))
+            .Where(inv => !inv.Ancestors().OfType<IfStatementSyntax>().Any(ifStmt =>
+                ifStmt.Statement.Span.Contains(inv.Span)
+                && ifStmt.Condition is InvocationExpressionSyntax condInv
+                && GetInvokedMethodName(condInv) == "IsLocalDevelopment"))
+            .Select(inv => $"{GetInvokedMethodName(inv)} at line {inv.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")
+            .ToList();
+    }
+
+    private static string? GetInvokedMethodName(InvocationExpressionSyntax invocation) =>
+        invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax member => member.Name.Identifier.Text,
+            IdentifierNameSyntax identifier => identifier.Identifier.Text,
+            _ => null
+        };
+
     private static bool HasForbiddenRenderMode(string content, bool isSensitive)
     {
         if (RoutesForbiddenRenderModeRegex().IsMatch(content))
@@ -631,604 +737,6 @@ public sealed partial class ArchitectureConventionsTests
         }
 
         return isSensitive && WasmOrAutoRenderModeRegex().IsMatch(content);
-    }
-
-    private static List<int> FindUnwrappedBeginTransactions(string content)
-    {
-        var executeSpans = FindCallbackSpans(content, "ExecuteAsync(");
-
-        return BeginTransactionRegex().Matches(content)
-            .Select(match => match.Index)
-            .Where(idx => !executeSpans.Any(span =>
-                idx >= span.OpenBrace && idx <= span.CloseBrace && span.HasStrategyContext))
-            .Select(idx => content[..idx].Count(c => c == '\n') + 1)
-            .ToList();
-    }
-
-    private static List<(int OpenBrace, int CloseBrace, bool HasStrategyContext)> FindCallbackSpans(string content, string token)
-    {
-        var spans = new List<(int, int, bool)>();
-        var assignments = VariableAssignmentRegex().Matches(content)
-            .Select(m => (Index: m.Index, VarName: m.Groups[1].Value, Rhs: m.Groups[2].Value))
-            .ToList();
-        var searchFrom = 0;
-
-        while (true)
-        {
-            var idx = content.IndexOf(token, searchFrom, StringComparison.Ordinal);
-            if (idx < 0)
-            {
-                break;
-            }
-
-            var openParen = idx + token.Length - 1;
-            searchFrom = idx + token.Length;
-            var closeParen = FindMatchingDelimiter(content, openParen, '(', ')');
-            if (closeParen < 0)
-            {
-                continue;
-            }
-
-            // Pick the lambda body brace (preceded by '=>'), not a state object initializer brace in ExecuteAsync(state, ...).
-            var openBrace = FindLambdaBodyOpenBrace(content, openParen + 1, closeParen);
-            if (openBrace < 0)
-            {
-                continue;
-            }
-
-            var closeBrace = FindMatchingCloseBrace(content, openBrace);
-            if (closeBrace < 0 || closeBrace > closeParen)
-            {
-                continue;
-            }
-
-            // Require the receiver immediately before .ExecuteAsync( to be CreateExecutionStrategy() or most recently assigned from it.
-            var hasStrategy = HasExecutionStrategyReceiver(content, idx, assignments);
-            spans.Add((openBrace, closeBrace, hasStrategy));
-        }
-
-        return spans;
-    }
-
-    private static int FindLambdaBodyOpenBrace(string content, int startIndex, int endExclusive)
-    {
-        // Split at top-level commas so nested lambdas inside state initializers (e.g. new Ctx { Log = () => { } })
-        // cannot shadow the operation callback argument.
-        var argStart = startIndex;
-        var parenDepth = 0;
-        var braceDepth = 0;
-        var bracketDepth = 0;
-        var inString = false;
-        var inVerbatimString = false;
-        var rawQuoteCount = 0;
-        var inChar = false;
-        var inLineComment = false;
-        var inBlockComment = false;
-
-        for (var i = startIndex; i <= endExclusive; i++)
-        {
-            var atEnd = i == endExclusive;
-            var ch = atEnd ? ',' : content[i];
-            var next = !atEnd && i + 1 < endExclusive ? content[i + 1] : '\0';
-
-            if (!atEnd)
-            {
-                if (inLineComment)
-                {
-                    if (ch == '\n')
-                    {
-                        inLineComment = false;
-                    }
-
-                    continue;
-                }
-
-                if (inBlockComment)
-                {
-                    if (ch == '*' && next == '/')
-                    {
-                        inBlockComment = false;
-                        i++;
-                    }
-
-                    continue;
-                }
-
-                if (rawQuoteCount > 0)
-                {
-                    if (ch == '"')
-                    {
-                        var run = CountConsecutiveQuotes(content, i);
-                        if (run >= rawQuoteCount)
-                        {
-                            i += rawQuoteCount - 1;
-                            rawQuoteCount = 0;
-                        }
-                        else
-                        {
-                            i += run - 1;
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (inVerbatimString)
-                {
-                    if (ch == '"')
-                    {
-                        if (next == '"')
-                        {
-                            i++;
-                        }
-                        else
-                        {
-                            inVerbatimString = false;
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (inString)
-                {
-                    if (ch == '\\')
-                    {
-                        i++;
-                    }
-                    else if (ch == '"')
-                    {
-                        inString = false;
-                    }
-
-                    continue;
-                }
-
-                if (inChar)
-                {
-                    if (ch == '\\')
-                    {
-                        i++;
-                    }
-                    else if (ch == '\'')
-                    {
-                        inChar = false;
-                    }
-
-                    continue;
-                }
-
-                if (ch == '/' && next == '/')
-                {
-                    inLineComment = true;
-                    i++;
-                    continue;
-                }
-
-                if (ch == '/' && next == '*')
-                {
-                    inBlockComment = true;
-                    i++;
-                    continue;
-                }
-
-                if (ch == '@' && next == '"')
-                {
-                    inVerbatimString = true;
-                    i++;
-                    continue;
-                }
-
-                if (ch == '"')
-                {
-                    var run = CountConsecutiveQuotes(content, i);
-                    if (run >= 3)
-                    {
-                        rawQuoteCount = run;
-                        i += run - 1;
-                    }
-                    else
-                    {
-                        inString = true;
-                    }
-
-                    continue;
-                }
-
-                if (ch == '\'')
-                {
-                    inChar = true;
-                    continue;
-                }
-
-                if (ch == '(') { parenDepth++; continue; }
-                if (ch == ')') { parenDepth--; continue; }
-                if (ch == '{') { braceDepth++; continue; }
-                if (ch == '}') { braceDepth--; continue; }
-                if (ch == '[') { bracketDepth++; continue; }
-                if (ch == ']') { bracketDepth--; continue; }
-            }
-
-            if (ch == ',' && parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
-            {
-                var brace = FindTopLevelLambdaBraceInArgument(content, argStart, i);
-                if (brace >= 0)
-                {
-                    return brace;
-                }
-
-                argStart = i + 1;
-            }
-        }
-
-        return -1;
-    }
-
-    private static int FindTopLevelLambdaBraceInArgument(string content, int startIndex, int endExclusive)
-    {
-        var parenDepth = 0;
-        var braceDepth = 0;
-        var bracketDepth = 0;
-
-        for (var i = startIndex; i < endExclusive - 1; i++)
-        {
-            var ch = content[i];
-            var next = content[i + 1];
-
-            if (ch == '/' && next == '/')
-            {
-                var nl = content.IndexOf('\n', i + 2);
-                if (nl < 0 || nl >= endExclusive) { return -1; }
-                i = nl;
-                continue;
-            }
-
-            if (ch == '/' && next == '*')
-            {
-                var close = content.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                if (close < 0 || close >= endExclusive) { return -1; }
-                i = close + 1;
-                continue;
-            }
-
-            if (ch == '(') { parenDepth++; continue; }
-            if (ch == ')') { parenDepth--; continue; }
-            if (ch == '{') { braceDepth++; continue; }
-            if (ch == '}') { braceDepth--; continue; }
-            if (ch == '[') { bracketDepth++; continue; }
-            if (ch == ']') { bracketDepth--; continue; }
-
-            if (ch == '=' && next == '>' && parenDepth == 0 && braceDepth == 0 && bracketDepth == 0)
-            {
-                var braceIdx = SkipWhitespaceAndComments(content, i + 2, endExclusive);
-                return braceIdx < endExclusive && content[braceIdx] == '{' ? braceIdx : -1;
-            }
-        }
-
-        return -1;
-    }
-
-    private static int SkipWhitespaceAndComments(string content, int index, int endExclusive)
-    {
-        var i = index;
-        while (i < endExclusive)
-        {
-            if (char.IsWhiteSpace(content[i]))
-            {
-                i++;
-                continue;
-            }
-
-            if (i + 1 < endExclusive && content[i] == '/' && content[i + 1] == '/')
-            {
-                var nl = content.IndexOf('\n', i + 2);
-                i = nl < 0 ? endExclusive : nl + 1;
-                continue;
-            }
-
-            if (i + 1 < endExclusive && content[i] == '/' && content[i + 1] == '*')
-            {
-                var close = content.IndexOf("*/", i + 2, StringComparison.Ordinal);
-                i = close < 0 ? endExclusive : close + 2;
-                continue;
-            }
-
-            break;
-        }
-
-        return i;
-    }
-
-    private static bool IsInScopeOf(string content, int declarationIndex, int usageIndex)
-    {
-        if (declarationIndex >= usageIndex)
-        {
-            return false;
-        }
-
-        // Every '{' opened after declarationIndex must not drop depth below 0 before usageIndex,
-        // otherwise declarationIndex lived in a sibling block that already closed.
-        var depth = 0;
-        for (var i = declarationIndex; i < usageIndex; i++)
-        {
-            if (content[i] == '{')
-            {
-                depth++;
-            }
-            else if (content[i] == '}')
-            {
-                depth--;
-                if (depth < 0)
-                {
-                    return false;
-                }
-            }
-        }
-
-        return true;
-    }
-
-    private static bool HasExecutionStrategyReceiver(
-        string content,
-        int executeAsyncIndex,
-        List<(int Index, string VarName, string Rhs)> assignments)
-    {
-        var dotIdx = executeAsyncIndex - 1;
-        while (dotIdx >= 0 && char.IsWhiteSpace(content[dotIdx]))
-        {
-            dotIdx--;
-        }
-
-        if (dotIdx < 0 || content[dotIdx] != '.')
-        {
-            return false;
-        }
-
-        var end = dotIdx;
-        while (end > 0 && char.IsWhiteSpace(content[end - 1]))
-        {
-            end--;
-        }
-
-        if (DirectCreateExecutionStrategySuffixRegex().IsMatch(content[..end]))
-        {
-            return true;
-        }
-
-        var start = end;
-        while (start > 0 && (char.IsLetterOrDigit(content[start - 1]) || content[start - 1] == '_'))
-        {
-            start--;
-        }
-
-        var receiverName = content[start..end];
-        if (string.IsNullOrEmpty(receiverName))
-        {
-            return false;
-        }
-
-        // Check only the most recent in-scope assignment to this receiver variable before ExecuteAsync(.
-        var latestAssignment = assignments
-            .Where(a => a.Index < executeAsyncIndex
-                && string.Equals(a.VarName, receiverName, StringComparison.Ordinal)
-                && IsInScopeOf(content, a.Index, executeAsyncIndex))
-            .LastOrDefault();
-
-        return latestAssignment.Rhs is not null
-            && CreateExecutionStrategyCallRegex().IsMatch(latestAssignment.Rhs);
-    }
-
-    private static List<string> FindUnguardedDevOnlyResources(string content, string[] resourceTokens)
-    {
-        var guardSpans = new List<(int OpenBrace, int CloseBrace)>();
-        foreach (Match match in LocalDevGuardRegex().Matches(content))
-        {
-            var openBrace = content.IndexOf('{', match.Index + match.Length - 1);
-            if (openBrace < 0)
-            {
-                continue;
-            }
-
-            var closeBrace = FindMatchingCloseBrace(content, openBrace);
-            if (closeBrace >= 0)
-            {
-                guardSpans.Add((openBrace, closeBrace));
-            }
-        }
-
-        var unguarded = new List<string>();
-        foreach (var token in resourceTokens)
-        {
-            var searchFrom = 0;
-            while (true)
-            {
-                var idx = content.IndexOf(token, searchFrom, StringComparison.Ordinal);
-                if (idx < 0)
-                {
-                    break;
-                }
-
-                searchFrom = idx + token.Length;
-                // Ignore occurrences inside single-line comments.
-                var lineStart = content.LastIndexOf('\n', idx) + 1;
-                if (content[lineStart..idx].Contains("//", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                var isGuarded = guardSpans.Any(span => idx > span.OpenBrace && idx < span.CloseBrace);
-                if (!isGuarded)
-                {
-                    var line = content[..idx].Count(c => c == '\n') + 1;
-                    unguarded.Add($"{token} at line {line}");
-                }
-            }
-        }
-
-        return unguarded;
-    }
-
-    private static int FindMatchingCloseBrace(string content, int openBraceIndex) =>
-        FindMatchingDelimiter(content, openBraceIndex, '{', '}');
-
-    private static int FindMatchingDelimiter(string content, int openIndex, char openDelimiter, char closeDelimiter)
-    {
-        var depth = 0;
-        var inString = false;
-        var inVerbatimString = false;
-        var rawStringQuoteCount = 0;
-        var inChar = false;
-        var inLineComment = false;
-        var inBlockComment = false;
-
-        for (var i = openIndex; i < content.Length; i++)
-        {
-            var ch = content[i];
-            var next = i + 1 < content.Length ? content[i + 1] : '\0';
-
-            if (inLineComment)
-            {
-                if (ch == '\n')
-                {
-                    inLineComment = false;
-                }
-
-                continue;
-            }
-
-            if (inBlockComment)
-            {
-                if (ch == '*' && next == '/')
-                {
-                    inBlockComment = false;
-                    i++;
-                }
-
-                continue;
-            }
-
-            if (rawStringQuoteCount > 0)
-            {
-                if (ch == '"')
-                {
-                    var run = CountConsecutiveQuotes(content, i);
-                    if (run >= rawStringQuoteCount)
-                    {
-                        i += rawStringQuoteCount - 1;
-                        rawStringQuoteCount = 0;
-                    }
-                    else
-                    {
-                        i += run - 1;
-                    }
-                }
-
-                continue;
-            }
-
-            if (inVerbatimString)
-            {
-                if (ch == '"')
-                {
-                    if (next == '"')
-                    {
-                        i++;
-                    }
-                    else
-                    {
-                        inVerbatimString = false;
-                    }
-                }
-
-                continue;
-            }
-
-            if (inString)
-            {
-                if (ch == '\\')
-                {
-                    i++;
-                }
-                else if (ch == '"')
-                {
-                    inString = false;
-                }
-
-                continue;
-            }
-
-            if (inChar)
-            {
-                if (ch == '\\')
-                {
-                    i++;
-                }
-                else if (ch == '\'')
-                {
-                    inChar = false;
-                }
-
-                continue;
-            }
-
-            if (ch == '/' && next == '/')
-            {
-                inLineComment = true;
-                i++;
-            }
-            else if (ch == '/' && next == '*')
-            {
-                inBlockComment = true;
-                i++;
-            }
-            else if (ch == '@' && next == '"')
-            {
-                inVerbatimString = true;
-                i++;
-            }
-            else if (ch == '"')
-            {
-                var run = CountConsecutiveQuotes(content, i);
-                if (run >= 3)
-                {
-                    rawStringQuoteCount = run;
-                    i += run - 1;
-                }
-                else
-                {
-                    inString = true;
-                }
-            }
-            else if (ch == '\'')
-            {
-                inChar = true;
-            }
-            else if (ch == openDelimiter)
-            {
-                depth++;
-            }
-            else if (ch == closeDelimiter)
-            {
-                depth--;
-                if (depth == 0)
-                {
-                    return i;
-                }
-            }
-        }
-
-        return -1;
-    }
-
-    private static int CountConsecutiveQuotes(string content, int startIndex)
-    {
-        var count = 0;
-        while (startIndex + count < content.Length && content[startIndex + count] == '"')
-        {
-            count++;
-        }
-
-        return count;
     }
 
     private static string NormalizeRouteTemplate(string route)
@@ -1278,25 +786,6 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\bMSTest\b|\[(?:TestClass|TestMethod)\]")]
     private static partial Regex ForbiddenMsTestRegex();
 
-    [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(|\b(?:System\.Net\.Http\.)?HttpClient\s+\w+\s*=\s*new\s*\(")]
-    private static partial Regex RawHttpClientRegex();
-
-    // Exclude equality/relational operators ('==', '!=', '<=', '>=') and lambda arrows ('=>').
-    [GeneratedRegex(@"\b(?:var|IExecutionStrategy|\w+\s+)?(\w+)\s*(?<![=!<>])=(?![=>])\s*([^;]+);")]
-    private static partial Regex VariableAssignmentRegex();
-
-    [GeneratedRegex(@"\bCreateExecutionStrategy\s*\(\s*\)\s*$")]
-    private static partial Regex DirectCreateExecutionStrategySuffixRegex();
-
-    [GeneratedRegex(@"\bCreateExecutionStrategy\s*\(\s*\)")]
-    private static partial Regex CreateExecutionStrategyCallRegex();
-
-    [GeneratedRegex(@"\.BeginTransactionAsync\s*\(")]
-    private static partial Regex BeginTransactionRegex();
-
-    [GeneratedRegex(@"\bif\s*\(\s*builder\.IsLocalDevelopment\s*\(\s*\)\s*\)\s*\{")]
-    private static partial Regex LocalDevGuardRegex();
-
     [GeneratedRegex(@"\b(HttpContext|Microsoft\.EntityFrameworkCore\.Sqlite|indexedDB|InteractiveWebAssembly|InteractiveAuto)\b")]
     private static partial Regex SharedRclForbiddenRegex();
 
@@ -1313,14 +802,8 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\bdata-test\s*=")]
     private static partial Regex DataTestAttrRegex();
 
-    [GeneratedRegex(@"\.WithEnvironment\([^)]*,\s*(?:true|false)\s*\)")]
-    private static partial Regex BoolEnvLiteralRegex();
-
     [GeneratedRegex(@"<script\s+src=""(_content/Bethuya\.Hybrid\.Shared/js/[^""]+)""")]
     private static partial Regex SharedJsScriptRegex();
-
-    [GeneratedRegex(@"\.EnsureCreated(?:Async)?\s*\(")]
-    private static partial Regex EnsureCreatedRegex();
 
     // Excludes AddBridgedSecret intentionally: Key Vault secret names use '--' separators.
     [GeneratedRegex(@"\.(AddDotnetProject|AddPostgres|AddDatabase|AddKeycloak|AddFoundry|AddAzureContainerAppEnvironment|AddAzureKeyVault|AddParameter)\s*\(\s*""([^""]+)""")]
