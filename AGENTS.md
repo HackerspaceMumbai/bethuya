@@ -21,4 +21,4 @@ Community event platform for HackerspaceMumbai (.NET 10, Aspire, Blazor, TUnit).
 
 ## Verify
 - `dotnet test --project tests/Hackmum.Bethuya.Tests/Hackmum.Bethuya.Tests.csproj --no-restore -p:NuGetAudit=false -- --treenode-filter "/*/*/ClassName/*"` (TUnit uses Microsoft.Testing.Platform filters, not `--filter`).
-- Mechanical rules (CPM, TUnit-only, no raw `HttpClient`, EF execution strategy, RCL boundaries, auth render mode, BB `data-test` reflection, `UseSecurityDefaults`, `AppHost` ACA guards, MAUI JS preload parity, no `EnsureCreated`, Aspire hyphen rule, Refit↔route parity) are enforced by `ArchitectureConventionsTests`.
+- Mechanical rules (CPM, TUnit-only (excl. Playwright MSTest E2E), no raw `HttpClient`, EF execution strategy, RCL boundaries, auth render mode, BB `data-test` reflection, `UseSecurityDefaults`, `AppHost` ACA guards, MAUI JS preload parity, no `EnsureCreated`, Aspire hyphen rule, Refit↔route parity) are enforced by `ArchitectureConventionsTests`.

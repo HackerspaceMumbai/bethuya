@@ -30,18 +30,29 @@ public sealed partial class ArchitectureConventionsTests
         throw new InvalidOperationException("Could not locate repository root (Bethuya.slnx).");
     }
 
+    private static string RepoPath(string relativePath)
+    {
+        if (Path.IsPathRooted(relativePath))
+        {
+            throw new ArgumentException($"Expected a repository-relative path, got '{relativePath}'.", nameof(relativePath));
+        }
+
+        return Path.Combine(RepoRoot, relativePath);
+    }
+
     private static IEnumerable<string> EnumerateFiles(string relativeDir, string searchPattern)
     {
-        var root = Path.Combine(RepoRoot, relativeDir);
+        var root = RepoPath(relativeDir);
         if (!Directory.Exists(root))
         {
-            return [];
+            throw new DirectoryNotFoundException($"Architecture scan root does not exist: '{relativeDir}' ({root}).");
         }
 
         return Directory.EnumerateFiles(root, searchPattern, SearchOption.AllDirectories)
             .Where(path =>
             {
-                var normalized = path.Replace('\\', '/');
+                // Filter against repo-relative path so ancestor checkout folders named bin/obj/Migrations never skip scans.
+                var normalized = "/" + RelativePath(path);
                 return !normalized.Contains("/bin/", StringComparison.OrdinalIgnoreCase)
                     && !normalized.Contains("/obj/", StringComparison.OrdinalIgnoreCase)
                     && !normalized.Contains("/.anvil-obj/", StringComparison.OrdinalIgnoreCase)
@@ -69,30 +80,40 @@ public sealed partial class ArchitectureConventionsTests
     }
 
     [Test]
-    public async Task Repo_DoesNotReferenceXunitOrNUnit()
+    public async Task Repo_EnforcesTUnitOnlyOutsidePlaywrightE2E()
     {
+        // Playwright E2E (tests/Hackmum.Bethuya.E2E) uses MSTest.Sdk intentionally; all other test projects must use TUnit only.
+        const string e2ePrefix = "tests/Hackmum.Bethuya.E2E/";
         var violations = new List<string>();
+
         foreach (var file in EnumerateFiles("tests", "*.cs")
             .Concat(EnumerateFiles("tests", "*.csproj"))
             .Concat(EnumerateFiles(".", "Directory.Packages.props")))
         {
-            var fileName = Path.GetFileName(file);
-            if (fileName == nameof(ArchitectureConventionsTests) + ".cs")
+            var rel = RelativePath(file);
+            if (Path.GetFileName(file) == nameof(ArchitectureConventionsTests) + ".cs")
             {
                 continue;
             }
 
             var content = await File.ReadAllTextAsync(file);
+            var isE2E = rel.StartsWith(e2ePrefix, StringComparison.OrdinalIgnoreCase);
             var isXml = file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
                 || file.EndsWith(".props", StringComparison.OrdinalIgnoreCase);
+            var isCentralProps = string.Equals(rel, "Directory.Packages.props", StringComparison.OrdinalIgnoreCase);
 
-            var hasViolation = isXml
-                ? ForbiddenXmlTestPackageRegex().IsMatch(content)
-                : ForbiddenTestFrameworkRegex().IsMatch(content);
+            var hasXunitOrNUnit = isXml
+                ? ForbiddenXmlXunitNUnitRegex().IsMatch(content)
+                : ForbiddenXunitNUnitRegex().IsMatch(content);
 
-            if (hasViolation)
+            // Allow MSTest packages in Directory.Packages.props (consumed by Hackmum.Bethuya.E2E) and inside E2E itself.
+            var hasForbiddenMsTest = !isE2E && !isCentralProps && (isXml
+                ? ForbiddenXmlMsTestRegex().IsMatch(content)
+                : ForbiddenMsTestRegex().IsMatch(content));
+
+            if (hasXunitOrNUnit || hasForbiddenMsTest)
             {
-                violations.Add(RelativePath(file));
+                violations.Add(rel);
             }
         }
 
@@ -122,20 +143,30 @@ public sealed partial class ArchitectureConventionsTests
         foreach (var file in EnumerateFiles("src", "*.cs"))
         {
             var content = await File.ReadAllTextAsync(file);
-            var txCount = BeginTransactionRegex().Count(content);
-            if (txCount == 0)
+            var unwrapped = FindUnwrappedBeginTransactions(content);
+            if (unwrapped.Count > 0)
             {
-                continue;
-            }
-
-            var strategyCount = CreateExecutionStrategyRegex().Count(content);
-            if (strategyCount < txCount)
-            {
-                violations.Add($"{RelativePath(file)} (BeginTransactionAsync={txCount}, CreateExecutionStrategy={strategyCount})");
+                violations.Add($"{RelativePath(file)} (unwrapped BeginTransactionAsync at lines {string.Join(", ", unwrapped)})");
             }
         }
 
         await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_FlagsUnwrappedTransactionEvenWhenStrategyExists()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                await db.SaveChangesAsync(ct);
+            });
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
     }
 
     [Test]
@@ -166,13 +197,25 @@ public sealed partial class ArchitectureConventionsTests
             var isSensitive = content.Contains("[Authorize", StringComparison.Ordinal)
                 || content.Contains("<AuthorizeView", StringComparison.Ordinal);
 
-            if (isSensitive && WasmOrAutoRenderModeRegex().IsMatch(content))
+            if (HasForbiddenRenderMode(content, isSensitive))
             {
                 violations.Add(RelativePath(file));
             }
         }
 
         await Assert.That(violations).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("""<Routes @rendermode="InteractiveAuto" />""", false, true)]
+    [Arguments("""<Routes @rendermode="RenderMode.InteractiveWebAssembly" />""", false, true)]
+    [Arguments("""<Routes @rendermode="InteractiveServer" />""", false, false)]
+    [Arguments("""@attribute [Authorize]\n@rendermode RenderMode.InteractiveAuto""", true, true)]
+    [Arguments("""@attribute [Authorize]\n@rendermode InteractiveWebAssemblyRenderMode""", true, true)]
+    [Arguments("""@attribute [Authorize]\n@rendermode InteractiveServer""", true, false)]
+    public async Task RenderModeHelper_CatchesRouterAndQualifiedForms(string markup, bool isSensitive, bool expectedViolation)
+    {
+        await Assert.That(HasForbiddenRenderMode(markup, isSensitive)).IsEqualTo(expectedViolation);
     }
 
     [Test]
@@ -193,14 +236,9 @@ public sealed partial class ArchitectureConventionsTests
             var capturesUnmatched = HasCaptureUnmatchedValuesParameter(type);
 
             // If multiple overloads/generic arities exist, require ALL to accept unmatched attributes.
-            if (componentLookup.TryGetValue(baseName, out var existing))
-            {
-                componentLookup[baseName] = existing && capturesUnmatched;
-            }
-            else
-            {
-                componentLookup[baseName] = capturesUnmatched;
-            }
+            componentLookup[baseName] = componentLookup.TryGetValue(baseName, out var existing)
+                ? existing && capturesUnmatched
+                : capturesUnmatched;
         }
 
         var violations = new List<string>();
@@ -229,8 +267,8 @@ public sealed partial class ArchitectureConventionsTests
     [Test]
     public async Task Hosts_CallUseSecurityDefaults()
     {
-        var webProgram = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Bethuya.Hybrid/Bethuya.Hybrid.Web/Program.cs"));
-        var backendProgram = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Hackmum.Bethuya.Backend/Program.cs"));
+        var webProgram = await File.ReadAllTextAsync(RepoPath("src/Bethuya.Hybrid/Bethuya.Hybrid.Web/Program.cs"));
+        var backendProgram = await File.ReadAllTextAsync(RepoPath("src/Hackmum.Bethuya.Backend/Program.cs"));
 
         var webSecIdx = webProgram.IndexOf("app.UseSecurityDefaults()", StringComparison.Ordinal);
         var webMapIdx = webProgram.IndexOf("app.MapRazorComponents", StringComparison.Ordinal);
@@ -244,34 +282,38 @@ public sealed partial class ArchitectureConventionsTests
     [Test]
     public async Task AppHost_GuardsDevOnlyResourcesAndAvoidsBooleanEnvLiterals()
     {
-        var appHostPath = Path.Combine(RepoRoot, "AppHost/AppHost/AppHost.cs");
-        var lines = await File.ReadAllLinesAsync(appHostPath);
-        var content = string.Join('\n', lines);
+        var appHostPath = RepoPath("AppHost/AppHost/AppHost.cs");
+        var content = await File.ReadAllTextAsync(appHostPath);
 
         // No raw boolean literals passed to WithEnvironment (breaks ACA Bicep ProcessValue).
         var boolEnvMatches = BoolEnvLiteralRegex().Matches(content);
         await Assert.That(boolEnvMatches.Count).IsEqualTo(0);
 
-        // AddKeycloak and AddScalarApiReference must appear only inside IsLocalDevelopment() blocks.
-        foreach (var forbiddenInProd in new[] { ".AddKeycloak(", ".AddScalarApiReference(" })
-        {
-            var idx = content.IndexOf(forbiddenInProd, StringComparison.Ordinal);
-            if (idx < 0)
-            {
-                continue;
-            }
+        var unguarded = FindUnguardedDevOnlyResources(content, [".AddKeycloak(", ".AddScalarApiReference("]);
+        await Assert.That(unguarded).IsEmpty();
+    }
 
-            var prefix = content[..idx];
-            var lastGuard = prefix.LastIndexOf("builder.IsLocalDevelopment()", StringComparison.Ordinal);
-            await Assert.That(lastGuard).IsGreaterThan(-1);
-        }
+    [Test]
+    public async Task AppHostGuardHelper_FlagsUnguardedCallsAfterClosedBlock()
+    {
+        const string sample = """
+            if (builder.IsLocalDevelopment())
+            {
+                var x = builder.AddKeycloak("keycloak", 8081);
+            }
+            builder.AddScalarApiReference().WithApiReference(backend);
+            """;
+
+        var unguarded = FindUnguardedDevOnlyResources(sample, [".AddKeycloak(", ".AddScalarApiReference("]);
+        await Assert.That(unguarded.Count).IsEqualTo(1);
+        await Assert.That(unguarded[0]).Contains(".AddScalarApiReference(");
     }
 
     [Test]
     public async Task MauiShell_PreloadsSameSharedJsScriptsAsWebAppShell()
     {
-        var webAppRazor = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Bethuya.Hybrid/Bethuya.Hybrid.Web/Components/App.razor"));
-        var mauiIndex = await File.ReadAllTextAsync(Path.Combine(RepoRoot, "src/Bethuya.Hybrid/Bethuya.Hybrid/wwwroot/index.html"));
+        var webAppRazor = await File.ReadAllTextAsync(RepoPath("src/Bethuya.Hybrid/Bethuya.Hybrid.Web/Components/App.razor"));
+        var mauiIndex = await File.ReadAllTextAsync(RepoPath("src/Bethuya.Hybrid/Bethuya.Hybrid/wwwroot/index.html"));
 
         var webScripts = SharedJsScriptRegex().Matches(webAppRazor)
             .Select(m => m.Groups[1].Value)
@@ -327,12 +369,13 @@ public sealed partial class ArchitectureConventionsTests
     public async Task SharedRefitRoutes_MatchBackendEndpoints()
     {
         var backendRoutes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unknownReceivers = new List<string>();
+
         foreach (var file in EnumerateFiles("src/Hackmum.Bethuya.Backend/Endpoints", "*.cs"))
         {
             var content = await File.ReadAllTextAsync(file);
-            var groupPrefixes = MapGroupRegex().Matches(content)
-                .Select(m => m.Groups[1].Value.TrimEnd('/'))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
+            var events = MapGroupAssignmentRegex().Matches(content)
+                .Select(m => (Index: m.Index, VarName: m.Groups[1].Value, Prefix: m.Groups[2].Value.TrimEnd('/')))
                 .ToList();
 
             foreach (Match match in MapHttpVerbRegex().Matches(content))
@@ -344,35 +387,236 @@ public sealed partial class ArchitectureConventionsTests
                 if (route.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) || string.Equals(receiver, "app", StringComparison.Ordinal))
                 {
                     backendRoutes.Add($"{verb} {NormalizeRouteTemplate(route)}");
+                    continue;
                 }
-                else
+
+                // Resolve to the most recent MapGroup assignment for this specific receiver variable.
+                var matchingGroup = events
+                    .Where(g => g.Index < match.Index && string.Equals(g.VarName, receiver, StringComparison.Ordinal))
+                    .LastOrDefault();
+
+                if (matchingGroup.Prefix is null)
                 {
-                    foreach (var prefix in groupPrefixes)
-                    {
-                        var combined = route == "/" ? prefix : $"{prefix}{route}";
-                        backendRoutes.Add($"{verb} {NormalizeRouteTemplate(combined)}");
-                    }
+                    unknownReceivers.Add($"{RelativePath(file)}: {receiver}.Map{verb}(\"{route}\") has no preceding MapGroup assignment");
+                    continue;
                 }
+
+                var combined = route == "/" ? matchingGroup.Prefix : $"{matchingGroup.Prefix}{route}";
+                backendRoutes.Add($"{verb} {NormalizeRouteTemplate(combined)}");
             }
         }
+
+        await Assert.That(unknownReceivers).IsEmpty();
 
         var missing = new List<string>();
         foreach (var file in EnumerateFiles("src/Bethuya.Hybrid/Bethuya.Hybrid.Shared", "*.cs"))
         {
             var content = await File.ReadAllTextAsync(file);
-            foreach (Match match in RefitRouteRegex().Matches(content))
+            missing.AddRange(
+                RefitRouteRegex().Matches(content)
+                    .Select(m => $"{m.Groups[1].Value.ToUpperInvariant()} {NormalizeRouteTemplate(m.Groups[2].Value)}")
+                    .Where(key => !backendRoutes.Contains(key))
+                    .Select(key => $"{RelativePath(file)}: {key}"));
+        }
+
+        await Assert.That(missing).IsEmpty();
+    }
+
+    private static bool HasForbiddenRenderMode(string content, bool isSensitive)
+    {
+        if (RoutesForbiddenRenderModeRegex().IsMatch(content))
+        {
+            return true;
+        }
+
+        return isSensitive && WasmOrAutoRenderModeRegex().IsMatch(content);
+    }
+
+    private static List<int> FindUnwrappedBeginTransactions(string content)
+    {
+        var unwrappedLines = new List<int>();
+        var executeSpans = FindCallbackSpans(content, "ExecuteAsync(");
+
+        foreach (Match match in BeginTransactionRegex().Matches(content))
+        {
+            var idx = match.Index;
+            var insideStrategyExecute = executeSpans.Any(span =>
+                idx >= span.OpenBrace && idx <= span.CloseBrace && span.HasStrategyContext);
+
+            if (!insideStrategyExecute)
             {
-                var verb = match.Groups[1].Value.ToUpperInvariant();
-                var route = NormalizeRouteTemplate(match.Groups[2].Value);
-                var key = $"{verb} {route}";
-                if (!backendRoutes.Contains(key))
+                var line = content[..idx].Count(c => c == '\n') + 1;
+                unwrappedLines.Add(line);
+            }
+        }
+
+        return unwrappedLines;
+    }
+
+    private static List<(int OpenBrace, int CloseBrace, bool HasStrategyContext)> FindCallbackSpans(string content, string token)
+    {
+        var spans = new List<(int, int, bool)>();
+        var searchFrom = 0;
+
+        while (true)
+        {
+            var idx = content.IndexOf(token, searchFrom, StringComparison.Ordinal);
+            if (idx < 0)
+            {
+                break;
+            }
+
+            searchFrom = idx + token.Length;
+            var openBrace = content.IndexOf('{', idx);
+            if (openBrace < 0)
+            {
+                continue;
+            }
+
+            var closeBrace = FindMatchingCloseBrace(content, openBrace);
+            if (closeBrace < 0)
+            {
+                continue;
+            }
+
+            // Require CreateExecutionStrategy() nearby before the ExecuteAsync call (or chained on the same receiver).
+            var contextStart = Math.Max(0, idx - 600);
+            var preceding = content[contextStart..idx];
+            var hasStrategy = preceding.Contains("CreateExecutionStrategy()", StringComparison.Ordinal)
+                || preceding.Contains("strategy", StringComparison.OrdinalIgnoreCase);
+
+            spans.Add((openBrace, closeBrace, hasStrategy));
+        }
+
+        return spans;
+    }
+
+    private static List<string> FindUnguardedDevOnlyResources(string content, string[] resourceTokens)
+    {
+        var guardSpans = new List<(int OpenBrace, int CloseBrace)>();
+        foreach (Match match in LocalDevGuardRegex().Matches(content))
+        {
+            var openBrace = content.IndexOf('{', match.Index + match.Length - 1);
+            if (openBrace < 0)
+            {
+                continue;
+            }
+
+            var closeBrace = FindMatchingCloseBrace(content, openBrace);
+            if (closeBrace >= 0)
+            {
+                guardSpans.Add((openBrace, closeBrace));
+            }
+        }
+
+        var unguarded = new List<string>();
+        foreach (var token in resourceTokens)
+        {
+            var searchFrom = 0;
+            while (true)
+            {
+                var idx = content.IndexOf(token, searchFrom, StringComparison.Ordinal);
+                if (idx < 0)
                 {
-                    missing.Add($"{RelativePath(file)}: {key}");
+                    break;
+                }
+
+                searchFrom = idx + token.Length;
+                // Ignore occurrences inside single-line comments.
+                var lineStart = content.LastIndexOf('\n', idx) + 1;
+                if (content[lineStart..idx].Contains("//", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var isGuarded = guardSpans.Any(span => idx > span.OpenBrace && idx < span.CloseBrace);
+                if (!isGuarded)
+                {
+                    var line = content[..idx].Count(c => c == '\n') + 1;
+                    unguarded.Add($"{token} at line {line}");
                 }
             }
         }
 
-        await Assert.That(missing).IsEmpty();
+        return unguarded;
+    }
+
+    private static int FindMatchingCloseBrace(string content, int openBraceIndex)
+    {
+        var depth = 0;
+        var inString = false;
+        var inLineComment = false;
+        var inBlockComment = false;
+
+        for (var i = openBraceIndex; i < content.Length; i++)
+        {
+            var ch = content[i];
+            var next = i + 1 < content.Length ? content[i + 1] : '\0';
+
+            if (inLineComment)
+            {
+                if (ch == '\n')
+                {
+                    inLineComment = false;
+                }
+
+                continue;
+            }
+
+            if (inBlockComment)
+            {
+                if (ch == '*' && next == '/')
+                {
+                    inBlockComment = false;
+                    i++;
+                }
+
+                continue;
+            }
+
+            if (inString)
+            {
+                if (ch == '\\')
+                {
+                    i++;
+                }
+                else if (ch == '"')
+                {
+                    inString = false;
+                }
+
+                continue;
+            }
+
+            if (ch == '/' && next == '/')
+            {
+                inLineComment = true;
+                i++;
+            }
+            else if (ch == '/' && next == '*')
+            {
+                inBlockComment = true;
+                i++;
+            }
+            else if (ch == '"')
+            {
+                inString = true;
+            }
+            else if (ch == '{')
+            {
+                depth++;
+            }
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    return i;
+                }
+            }
+        }
+
+        return -1;
     }
 
     private static string NormalizeRouteTemplate(string route)
@@ -410,11 +654,17 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"<PackageReference\b[^>]*\bVersion\s*=", RegexOptions.IgnoreCase)]
     private static partial Regex InlinePackageVersionRegex();
 
-    [GeneratedRegex(@"<Package(?:Reference|Version)\b[^>]*\bInclude\s*=\s*""[^""]*(?:xunit|nunit)[^""]*""", RegexOptions.IgnoreCase)]
-    private static partial Regex ForbiddenXmlTestPackageRegex();
+    [GeneratedRegex(@"<(?:Project|PackageReference|PackageVersion)\b[^>]*\b(?:Include|Sdk)\s*=\s*""[^""]*(?:xunit|nunit)[^""]*""", RegexOptions.IgnoreCase)]
+    private static partial Regex ForbiddenXmlXunitNUnitRegex();
 
     [GeneratedRegex(@"\b(?:Xunit|NUnit)\b|\[(Fact|Theory|TestFixture)\]")]
-    private static partial Regex ForbiddenTestFrameworkRegex();
+    private static partial Regex ForbiddenXunitNUnitRegex();
+
+    [GeneratedRegex(@"<(?:Project|PackageReference|PackageVersion)\b[^>]*\b(?:Include|Sdk)\s*=\s*""[^""]*MSTest[^""]*""", RegexOptions.IgnoreCase)]
+    private static partial Regex ForbiddenXmlMsTestRegex();
+
+    [GeneratedRegex(@"\bMSTest\b|\[(?:TestClass|TestMethod)\]")]
+    private static partial Regex ForbiddenMsTestRegex();
 
     [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(")]
     private static partial Regex RawHttpClientRegex();
@@ -422,13 +672,16 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\.BeginTransactionAsync\s*\(")]
     private static partial Regex BeginTransactionRegex();
 
-    [GeneratedRegex(@"\.CreateExecutionStrategy\s*\(")]
-    private static partial Regex CreateExecutionStrategyRegex();
+    [GeneratedRegex(@"\bif\s*\(\s*builder\.IsLocalDevelopment\s*\(\s*\)\s*\)\s*\{")]
+    private static partial Regex LocalDevGuardRegex();
 
     [GeneratedRegex(@"\b(HttpContext|Microsoft\.EntityFrameworkCore\.Sqlite|indexedDB|InteractiveWebAssembly|InteractiveAuto)\b")]
     private static partial Regex SharedRclForbiddenRegex();
 
-    [GeneratedRegex(@"@rendermode\s+(InteractiveWebAssembly|InteractiveAuto)\b")]
+    [GeneratedRegex(@"<Routes\b[^>]*@rendermode\s*=\s*""[^""]*(?:InteractiveWebAssembly|InteractiveAuto)[^""]*""", RegexOptions.IgnoreCase)]
+    private static partial Regex RoutesForbiddenRenderModeRegex();
+
+    [GeneratedRegex(@"@rendermode\s+(?:RenderMode\.)?(?:InteractiveWebAssembly|InteractiveAuto)(?:RenderMode)?\b")]
     private static partial Regex WasmOrAutoRenderModeRegex();
 
     // Matches Razor opening tags for <Bb...> allowing "=>" inside attribute lambdas.
@@ -451,8 +704,8 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\.(AddDotnetProject|AddPostgres|AddDatabase|AddKeycloak|AddFoundry|AddAzureContainerAppEnvironment|AddAzureKeyVault|AddParameter)\s*\(\s*""([^""]+)""")]
     private static partial Regex AspireResourceNameRegex();
 
-    [GeneratedRegex(@"MapGroup\(""([^""]+)""")]
-    private static partial Regex MapGroupRegex();
+    [GeneratedRegex(@"\bvar\s+(\w+)\s*=\s*[^;]*\.MapGroup\(""([^""]+)""")]
+    private static partial Regex MapGroupAssignmentRegex();
 
     [GeneratedRegex(@"\b(app|group|\w+)\.Map(Get|Post|Put|Delete|Patch)\(""([^""]+)""")]
     private static partial Regex MapHttpVerbRegex();
