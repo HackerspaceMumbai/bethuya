@@ -28,7 +28,7 @@ public static class MauiProgram
         builder.Services.AddMauiBlazorWebView();
         builder.Services.AddBlazorBlueprintComponents();
 
-        // Ensure the Squad knows this is the "Bridge" to the Shared RCL
+        // Register the MAUI bridge to the Shared RCL auth abstraction
         builder.Services.AddSingleton<IBethuyaAuthStateProvider, MauiAuthStateProvider>();
 
         // Required for AddHttpMessageHandler<AuthenticatedUserHandler>()

@@ -1,5 +1,5 @@
 // =====================================================================================
-// EXECUTION STATUS (independently re-verified by Squad Coordinator)
+// EXECUTION STATUS (independently re-verified)
 // Build: SUCCEEDED (dotnet build, 0 errors, 0 warnings) — see commit on this branch.
 // Run:   EXECUTED FOR REAL against Aspire-orchestrated Backend + Postgres (Docker 29.6.2).
 //        `dotnet test tests\Bethuya.IntegrationTests` → 9/9 passed (all tests in this
