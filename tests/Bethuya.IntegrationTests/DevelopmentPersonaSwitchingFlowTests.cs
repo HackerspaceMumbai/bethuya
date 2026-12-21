@@ -122,7 +122,7 @@ public sealed class DevelopmentPersonaSwitchingFlowTests(BethuyaAppFixture fixtu
         // Step 2 — Retrieve the curation dashboard as Vikram to discover a reviewable
         //   registrant's ID. Select by Status == "Pending" rather than a fixed index:
         //   CurationSampleSeeder emits pre-selected registrants first in the Registrants
-        //   list, so registrants[0] is not guaranteed to be pending (see tasks/lessons.md).
+        //   list, so registrants[0] is not guaranteed to be pending.
         //   reviewableCount=26 guarantees at least one Pending registrant exists.
         using var vikramClient = fixture.CreateBackendClient();
         vikramClient.DefaultRequestHeaders.Add(PersonaHeaderName, "Vikram");

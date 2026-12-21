@@ -110,7 +110,7 @@ Bethuya supports member progression throughout the entire community lifecycle:
 - **Trace-safe planning/agent workflows:** planner invocations propagate `traceparent` and `x-correlation-id`, persist bounded trace metadata, and tag spans with `gen_ai.*` + `mcp.*` attributes for agent/tool visibility.
 - **Operational health endpoints:** all services expose `/health` + `/alive` and compatibility aliases `/healthz` + `/livez`.
 
-See [`docs/OBSERVABILITY_FRAMEWORK.md`](docs/OBSERVABILITY_FRAMEWORK.md) for implementation details, guardrails, and rollout phases.
+See `ServiceDefaults/` for the OpenTelemetry, health-check, and resilience implementation details.
 
 See [`docs/EVENT_ARCHIVE_PUBLICATION.md`](docs/EVENT_ARCHIVE_PUBLICATION.md) for the durable archive-publication workflow, outbox processing, GitHub safety rules, and local validation steps.
 
@@ -605,7 +605,7 @@ See [blazorblueprintui.com](https://blazorblueprintui.com/) for full docs and co
 
 ## 🔄 Development Protocol
 
-- **Plan First**: All tasks must be planned in `tasks/todo.md` before execution.
+- **Plan First**: Break down non-trivial work and verify against the architecture conventions in `ArchitectureConventionsTests` before opening a PR.
 - **No Laziness**: Identify root causes; no temporary hacks.
 - **Autonomous Fixes**: Agents are authorized to resolve failing tests/CI without manual intervention.
 
@@ -821,7 +821,7 @@ Each agent has a **charter** (identity, authority, and hard boundaries) and a **
 - Use **Copilot Chat/Edits** to scaffold tests, then harden assertions manually.
 - Prefer `data-test` selectors to keep tests stable with Blazor Blueprint UI. [\[playwright.dev\]](https://playwright.dev/dotnet/docs/intro)
 - **Ralph Loop**: Iterative refinement of code based on automated feedback.
-- **Self-Correction**: Every developer/agent mistake is recorded in tasks/lessons.md to prevent recurrence.
+- **Self-Correction**: Turn repeatable mistakes into executable tests in `ArchitectureConventionsTests` rather than accumulating prose notes.
 
 ***
 

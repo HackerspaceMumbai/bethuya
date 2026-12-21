@@ -31,8 +31,10 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.13" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.13" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.Identity.Web" Version="4.10.0" />
-    <!-- Pin the transitive PKCS dependency to the fix for GHSA-2fmv-rv2c-59x7. -->
+    <PackageVersion Include="Microsoft.Identity.Web" Version="4.16.1" />
+    <!-- Pin transitive dependencies to patched versions for known NuGetAudit advisories. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.13" />
     <PackageVersion Include="Auth0.AspNetCore.Authentication" Version="1.7.0" />
@@ -68,6 +70,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="10.0.13" />
     <!-- Testing - TUnit (not xUnit/NUnit per project standards) -->
     <PackageVersion Include="TUnit" Version="1.51.0" />
+    <!-- Roslyn syntax parsing for architecture convention tests -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <!-- Aspire integration testing - DistributedApplicationTestingBuilder -->
     <PackageVersion Include="Aspire.Hosting.Testing" Version="17.0.0" />
     <!-- Respawn - fast DB cleanup between integration tests (Postgres adapter) -->
