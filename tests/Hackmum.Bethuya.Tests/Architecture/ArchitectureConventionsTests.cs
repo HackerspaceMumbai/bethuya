@@ -170,6 +170,65 @@ public sealed partial class ArchitectureConventionsTests
     }
 
     [Test]
+    public async Task TransactionScopeHelper_IgnoresBraceAfterExpressionLambda()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async ct => await db.SaveChangesAsync(ct));
+            if (useTx)
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            }
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_RequiresExecutionStrategyReceiver()
+    {
+        const string sample = """
+            // strategy comment must not satisfy a non-strategy receiver
+            await queue.ExecuteAsync(async () =>
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_SkipsCharLiteralBraces()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(async () =>
+            {
+                var marker = '}';
+                _ = marker;
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("using var c = new HttpClient();", true)]
+    [Arguments("using var c = new System.Net.Http.HttpClient();", true)]
+    [Arguments("HttpClient client = new();", true)]
+    [Arguments("System.Net.Http.HttpClient client = new(handler);", true)]
+    [Arguments("var client = factory.CreateClient();", false)]
+    public async Task RawHttpClientRegex_DetectsTargetTypedConstruction(string code, bool expectedViolation)
+    {
+        await Assert.That(RawHttpClientRegex().IsMatch(code)).IsEqualTo(expectedViolation);
+    }
+
+    [Test]
     public async Task SharedRcl_DoesNotUseHostSpecificOrClientUnsafeApis()
     {
         var violations = new List<string>();
@@ -208,7 +267,9 @@ public sealed partial class ArchitectureConventionsTests
 
     [Test]
     [Arguments("""<Routes @rendermode="InteractiveAuto" />""", false, true)]
+    [Arguments("""<Routes @rendermode='InteractiveAuto' />""", false, true)]
     [Arguments("""<Routes @rendermode="RenderMode.InteractiveWebAssembly" />""", false, true)]
+    [Arguments("""<Routes @rendermode='RenderMode.InteractiveWebAssembly' />""", false, true)]
     [Arguments("""<Routes @rendermode="InteractiveServer" />""", false, false)]
     [Arguments("""@attribute [Authorize]\n@rendermode RenderMode.InteractiveAuto""", true, true)]
     [Arguments("""@attribute [Authorize]\n@rendermode InteractiveWebAssemblyRenderMode""", true, true)]
@@ -434,28 +495,22 @@ public sealed partial class ArchitectureConventionsTests
 
     private static List<int> FindUnwrappedBeginTransactions(string content)
     {
-        var unwrappedLines = new List<int>();
         var executeSpans = FindCallbackSpans(content, "ExecuteAsync(");
 
-        foreach (Match match in BeginTransactionRegex().Matches(content))
-        {
-            var idx = match.Index;
-            var insideStrategyExecute = executeSpans.Any(span =>
-                idx >= span.OpenBrace && idx <= span.CloseBrace && span.HasStrategyContext);
-
-            if (!insideStrategyExecute)
-            {
-                var line = content[..idx].Count(c => c == '\n') + 1;
-                unwrappedLines.Add(line);
-            }
-        }
-
-        return unwrappedLines;
+        return BeginTransactionRegex().Matches(content)
+            .Select(match => match.Index)
+            .Where(idx => !executeSpans.Any(span =>
+                idx >= span.OpenBrace && idx <= span.CloseBrace && span.HasStrategyContext))
+            .Select(idx => content[..idx].Count(c => c == '\n') + 1)
+            .ToList();
     }
 
     private static List<(int OpenBrace, int CloseBrace, bool HasStrategyContext)> FindCallbackSpans(string content, string token)
     {
         var spans = new List<(int, int, bool)>();
+        var strategyVars = ExecutionStrategyVarRegex().Matches(content)
+            .Select(m => m.Groups[1].Value)
+            .ToHashSet(StringComparer.Ordinal);
         var searchFrom = 0;
 
         while (true)
@@ -466,29 +521,68 @@ public sealed partial class ArchitectureConventionsTests
                 break;
             }
 
+            var openParen = idx + token.Length - 1;
             searchFrom = idx + token.Length;
-            var openBrace = content.IndexOf('{', idx);
+            var closeParen = FindMatchingDelimiter(content, openParen, '(', ')');
+            if (closeParen < 0)
+            {
+                continue;
+            }
+
+            // Only inspect braces belonging to a lambda body inside ExecuteAsync(...)'s own argument list.
+            var openBrace = content.IndexOf('{', openParen + 1, closeParen - openParen - 1);
             if (openBrace < 0)
             {
                 continue;
             }
 
             var closeBrace = FindMatchingCloseBrace(content, openBrace);
-            if (closeBrace < 0)
+            if (closeBrace < 0 || closeBrace > closeParen)
             {
                 continue;
             }
 
-            // Require CreateExecutionStrategy() nearby before the ExecuteAsync call (or chained on the same receiver).
-            var contextStart = Math.Max(0, idx - 600);
-            var preceding = content[contextStart..idx];
-            var hasStrategy = preceding.Contains("CreateExecutionStrategy()", StringComparison.Ordinal)
-                || preceding.Contains("strategy", StringComparison.OrdinalIgnoreCase);
-
+            // Require the receiver immediately before .ExecuteAsync( to be CreateExecutionStrategy() or a variable assigned from it.
+            var hasStrategy = HasExecutionStrategyReceiver(content, idx, strategyVars);
             spans.Add((openBrace, closeBrace, hasStrategy));
         }
 
         return spans;
+    }
+
+    private static bool HasExecutionStrategyReceiver(string content, int executeAsyncIndex, HashSet<string> strategyVars)
+    {
+        var dotIdx = executeAsyncIndex - 1;
+        while (dotIdx >= 0 && char.IsWhiteSpace(content[dotIdx]))
+        {
+            dotIdx--;
+        }
+
+        if (dotIdx < 0 || content[dotIdx] != '.')
+        {
+            return false;
+        }
+
+        var end = dotIdx;
+        while (end > 0 && char.IsWhiteSpace(content[end - 1]))
+        {
+            end--;
+        }
+
+        const string directCall = "CreateExecutionStrategy()";
+        if (end >= directCall.Length && content.AsSpan(end - directCall.Length, directCall.Length).SequenceEqual(directCall))
+        {
+            return true;
+        }
+
+        var start = end;
+        while (start > 0 && (char.IsLetterOrDigit(content[start - 1]) || content[start - 1] == '_'))
+        {
+            start--;
+        }
+
+        var receiverName = content[start..end];
+        return strategyVars.Contains(receiverName);
     }
 
     private static List<string> FindUnguardedDevOnlyResources(string content, string[] resourceTokens)
@@ -541,14 +635,18 @@ public sealed partial class ArchitectureConventionsTests
         return unguarded;
     }
 
-    private static int FindMatchingCloseBrace(string content, int openBraceIndex)
+    private static int FindMatchingCloseBrace(string content, int openBraceIndex) =>
+        FindMatchingDelimiter(content, openBraceIndex, '{', '}');
+
+    private static int FindMatchingDelimiter(string content, int openIndex, char openDelimiter, char closeDelimiter)
     {
         var depth = 0;
         var inString = false;
+        var inChar = false;
         var inLineComment = false;
         var inBlockComment = false;
 
-        for (var i = openBraceIndex; i < content.Length; i++)
+        for (var i = openIndex; i < content.Length; i++)
         {
             var ch = content[i];
             var next = i + 1 < content.Length ? content[i + 1] : '\0';
@@ -588,6 +686,20 @@ public sealed partial class ArchitectureConventionsTests
                 continue;
             }
 
+            if (inChar)
+            {
+                if (ch == '\\')
+                {
+                    i++;
+                }
+                else if (ch == '\'')
+                {
+                    inChar = false;
+                }
+
+                continue;
+            }
+
             if (ch == '/' && next == '/')
             {
                 inLineComment = true;
@@ -602,11 +714,15 @@ public sealed partial class ArchitectureConventionsTests
             {
                 inString = true;
             }
-            else if (ch == '{')
+            else if (ch == '\'')
+            {
+                inChar = true;
+            }
+            else if (ch == openDelimiter)
             {
                 depth++;
             }
-            else if (ch == '}')
+            else if (ch == closeDelimiter)
             {
                 depth--;
                 if (depth == 0)
@@ -666,8 +782,11 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\bMSTest\b|\[(?:TestClass|TestMethod)\]")]
     private static partial Regex ForbiddenMsTestRegex();
 
-    [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(")]
+    [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(|\b(?:System\.Net\.Http\.)?HttpClient\s+\w+\s*=\s*new\s*\(")]
     private static partial Regex RawHttpClientRegex();
+
+    [GeneratedRegex(@"\b(?:var|IExecutionStrategy)\s+(\w+)\s*=\s*[^;]*\.CreateExecutionStrategy\s*\(\s*\)")]
+    private static partial Regex ExecutionStrategyVarRegex();
 
     [GeneratedRegex(@"\.BeginTransactionAsync\s*\(")]
     private static partial Regex BeginTransactionRegex();
@@ -678,7 +797,7 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\b(HttpContext|Microsoft\.EntityFrameworkCore\.Sqlite|indexedDB|InteractiveWebAssembly|InteractiveAuto)\b")]
     private static partial Regex SharedRclForbiddenRegex();
 
-    [GeneratedRegex(@"<Routes\b[^>]*@rendermode\s*=\s*""[^""]*(?:InteractiveWebAssembly|InteractiveAuto)[^""]*""", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<Routes\b[^>]*@rendermode\s*=\s*([""'])[^""']*(?:InteractiveWebAssembly|InteractiveAuto)[^""']*\1", RegexOptions.IgnoreCase)]
     private static partial Regex RoutesForbiddenRenderModeRegex();
 
     [GeneratedRegex(@"@rendermode\s+(?:RenderMode\.)?(?:InteractiveWebAssembly|InteractiveAuto)(?:RenderMode)?\b")]
