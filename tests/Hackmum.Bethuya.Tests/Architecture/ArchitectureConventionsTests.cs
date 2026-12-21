@@ -218,6 +218,76 @@ public sealed partial class ArchitectureConventionsTests
     }
 
     [Test]
+    public async Task TransactionScopeHelper_ScopesStrategyAssignmentToCurrentReceiver()
+    {
+        const string sample = """
+            void Good()
+            {
+                var strategy = db.Database.CreateExecutionStrategy();
+                strategy.ExecuteAsync(async () => { await db.SaveChangesAsync(ct); });
+            }
+            void Bad()
+            {
+                var strategy = queue;
+                strategy.ExecuteAsync(async () =>
+                {
+                    await using var tx = await db.Database.BeginTransactionAsync(ct);
+                });
+            }
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_SkipsRawStringLiteralDelimiters()
+    {
+        var sample =
+            "var strategy = db.Database.CreateExecutionStrategy();\n" +
+            "await strategy.ExecuteAsync(async () =>\n" +
+            "{\n" +
+            "    var text = \"\"\"say \")\" now\"\"\";\n" +
+            "    _ = text;\n" +
+            "    await using var tx = await db.Database.BeginTransactionAsync(ct);\n" +
+            "});\n";
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_SelectsLambdaBodyNotStateInitializer()
+    {
+        const string sample = """
+            var strategy = db.Database.CreateExecutionStrategy();
+            await strategy.ExecuteAsync(
+                new Ctx { Tx = db.Database.BeginTransactionAsync(ct) },
+                async (s, ct) =>
+                {
+                    await s.Work(ct);
+                });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task TransactionScopeHelper_AllowsWhitespaceInDirectCreateExecutionStrategy()
+    {
+        const string sample = """
+            await db.Database.CreateExecutionStrategy( ).ExecuteAsync(async () =>
+            {
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+            });
+            """;
+
+        var unwrapped = FindUnwrappedBeginTransactions(sample);
+        await Assert.That(unwrapped).IsEmpty();
+    }
+
+    [Test]
     [Arguments("using var c = new HttpClient();", true)]
     [Arguments("using var c = new System.Net.Http.HttpClient();", true)]
     [Arguments("HttpClient client = new();", true)]
@@ -268,6 +338,7 @@ public sealed partial class ArchitectureConventionsTests
     [Test]
     [Arguments("""<Routes @rendermode="InteractiveAuto" />""", false, true)]
     [Arguments("""<Routes @rendermode='InteractiveAuto' />""", false, true)]
+    [Arguments("""<Routes @rendermode="new InteractiveAutoRenderMode(prerender: flags['p'])" />""", false, true)]
     [Arguments("""<Routes @rendermode="RenderMode.InteractiveWebAssembly" />""", false, true)]
     [Arguments("""<Routes @rendermode='RenderMode.InteractiveWebAssembly' />""", false, true)]
     [Arguments("""<Routes @rendermode="InteractiveServer" />""", false, false)]
@@ -508,9 +579,9 @@ public sealed partial class ArchitectureConventionsTests
     private static List<(int OpenBrace, int CloseBrace, bool HasStrategyContext)> FindCallbackSpans(string content, string token)
     {
         var spans = new List<(int, int, bool)>();
-        var strategyVars = ExecutionStrategyVarRegex().Matches(content)
-            .Select(m => m.Groups[1].Value)
-            .ToHashSet(StringComparer.Ordinal);
+        var assignments = VariableAssignmentRegex().Matches(content)
+            .Select(m => (Index: m.Index, VarName: m.Groups[1].Value, Rhs: m.Groups[2].Value))
+            .ToList();
         var searchFrom = 0;
 
         while (true)
@@ -529,8 +600,8 @@ public sealed partial class ArchitectureConventionsTests
                 continue;
             }
 
-            // Only inspect braces belonging to a lambda body inside ExecuteAsync(...)'s own argument list.
-            var openBrace = content.IndexOf('{', openParen + 1, closeParen - openParen - 1);
+            // Pick the lambda body brace (preceded by '=>'), not a state object initializer brace in ExecuteAsync(state, ...).
+            var openBrace = FindLambdaBodyOpenBrace(content, openParen + 1, closeParen);
             if (openBrace < 0)
             {
                 continue;
@@ -542,15 +613,46 @@ public sealed partial class ArchitectureConventionsTests
                 continue;
             }
 
-            // Require the receiver immediately before .ExecuteAsync( to be CreateExecutionStrategy() or a variable assigned from it.
-            var hasStrategy = HasExecutionStrategyReceiver(content, idx, strategyVars);
+            // Require the receiver immediately before .ExecuteAsync( to be CreateExecutionStrategy() or most recently assigned from it.
+            var hasStrategy = HasExecutionStrategyReceiver(content, idx, assignments);
             spans.Add((openBrace, closeBrace, hasStrategy));
         }
 
         return spans;
     }
 
-    private static bool HasExecutionStrategyReceiver(string content, int executeAsyncIndex, HashSet<string> strategyVars)
+    private static int FindLambdaBodyOpenBrace(string content, int startIndex, int endExclusive)
+    {
+        var searchFrom = startIndex;
+        while (searchFrom < endExclusive)
+        {
+            var arrowIdx = content.IndexOf("=>", searchFrom, endExclusive - searchFrom, StringComparison.Ordinal);
+            if (arrowIdx < 0)
+            {
+                return -1;
+            }
+
+            var braceIdx = arrowIdx + 2;
+            while (braceIdx < endExclusive && char.IsWhiteSpace(content[braceIdx]))
+            {
+                braceIdx++;
+            }
+
+            if (braceIdx < endExclusive && content[braceIdx] == '{')
+            {
+                return braceIdx;
+            }
+
+            searchFrom = arrowIdx + 2;
+        }
+
+        return -1;
+    }
+
+    private static bool HasExecutionStrategyReceiver(
+        string content,
+        int executeAsyncIndex,
+        List<(int Index, string VarName, string Rhs)> assignments)
     {
         var dotIdx = executeAsyncIndex - 1;
         while (dotIdx >= 0 && char.IsWhiteSpace(content[dotIdx]))
@@ -569,8 +671,7 @@ public sealed partial class ArchitectureConventionsTests
             end--;
         }
 
-        const string directCall = "CreateExecutionStrategy()";
-        if (end >= directCall.Length && content.AsSpan(end - directCall.Length, directCall.Length).SequenceEqual(directCall))
+        if (DirectCreateExecutionStrategySuffixRegex().IsMatch(content[..end]))
         {
             return true;
         }
@@ -582,7 +683,18 @@ public sealed partial class ArchitectureConventionsTests
         }
 
         var receiverName = content[start..end];
-        return strategyVars.Contains(receiverName);
+        if (string.IsNullOrEmpty(receiverName))
+        {
+            return false;
+        }
+
+        // Check only the most recent assignment to this receiver variable before ExecuteAsync(.
+        var latestAssignment = assignments
+            .Where(a => a.Index < executeAsyncIndex && string.Equals(a.VarName, receiverName, StringComparison.Ordinal))
+            .LastOrDefault();
+
+        return latestAssignment.Rhs is not null
+            && CreateExecutionStrategyCallRegex().IsMatch(latestAssignment.Rhs);
     }
 
     private static List<string> FindUnguardedDevOnlyResources(string content, string[] resourceTokens)
@@ -642,6 +754,8 @@ public sealed partial class ArchitectureConventionsTests
     {
         var depth = 0;
         var inString = false;
+        var inVerbatimString = false;
+        var rawStringQuoteCount = 0;
         var inChar = false;
         var inLineComment = false;
         var inBlockComment = false;
@@ -667,6 +781,42 @@ public sealed partial class ArchitectureConventionsTests
                 {
                     inBlockComment = false;
                     i++;
+                }
+
+                continue;
+            }
+
+            if (rawStringQuoteCount > 0)
+            {
+                if (ch == '"')
+                {
+                    var run = CountConsecutiveQuotes(content, i);
+                    if (run >= rawStringQuoteCount)
+                    {
+                        i += rawStringQuoteCount - 1;
+                        rawStringQuoteCount = 0;
+                    }
+                    else
+                    {
+                        i += run - 1;
+                    }
+                }
+
+                continue;
+            }
+
+            if (inVerbatimString)
+            {
+                if (ch == '"')
+                {
+                    if (next == '"')
+                    {
+                        i++;
+                    }
+                    else
+                    {
+                        inVerbatimString = false;
+                    }
                 }
 
                 continue;
@@ -710,9 +860,23 @@ public sealed partial class ArchitectureConventionsTests
                 inBlockComment = true;
                 i++;
             }
+            else if (ch == '@' && next == '"')
+            {
+                inVerbatimString = true;
+                i++;
+            }
             else if (ch == '"')
             {
-                inString = true;
+                var run = CountConsecutiveQuotes(content, i);
+                if (run >= 3)
+                {
+                    rawStringQuoteCount = run;
+                    i += run - 1;
+                }
+                else
+                {
+                    inString = true;
+                }
             }
             else if (ch == '\'')
             {
@@ -733,6 +897,17 @@ public sealed partial class ArchitectureConventionsTests
         }
 
         return -1;
+    }
+
+    private static int CountConsecutiveQuotes(string content, int startIndex)
+    {
+        var count = 0;
+        while (startIndex + count < content.Length && content[startIndex + count] == '"')
+        {
+            count++;
+        }
+
+        return count;
     }
 
     private static string NormalizeRouteTemplate(string route)
@@ -785,8 +960,14 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\bnew\s+(?:System\.Net\.Http\.)?HttpClient\s*\(|\b(?:System\.Net\.Http\.)?HttpClient\s+\w+\s*=\s*new\s*\(")]
     private static partial Regex RawHttpClientRegex();
 
-    [GeneratedRegex(@"\b(?:var|IExecutionStrategy)\s+(\w+)\s*=\s*[^;]*\.CreateExecutionStrategy\s*\(\s*\)")]
-    private static partial Regex ExecutionStrategyVarRegex();
+    [GeneratedRegex(@"\b(?:var|IExecutionStrategy|\w+\s+)?(\w+)\s*=\s*([^;]+);")]
+    private static partial Regex VariableAssignmentRegex();
+
+    [GeneratedRegex(@"\bCreateExecutionStrategy\s*\(\s*\)\s*$")]
+    private static partial Regex DirectCreateExecutionStrategySuffixRegex();
+
+    [GeneratedRegex(@"\bCreateExecutionStrategy\s*\(\s*\)")]
+    private static partial Regex CreateExecutionStrategyCallRegex();
 
     [GeneratedRegex(@"\.BeginTransactionAsync\s*\(")]
     private static partial Regex BeginTransactionRegex();
@@ -797,7 +978,7 @@ public sealed partial class ArchitectureConventionsTests
     [GeneratedRegex(@"\b(HttpContext|Microsoft\.EntityFrameworkCore\.Sqlite|indexedDB|InteractiveWebAssembly|InteractiveAuto)\b")]
     private static partial Regex SharedRclForbiddenRegex();
 
-    [GeneratedRegex(@"<Routes\b[^>]*@rendermode\s*=\s*([""'])[^""']*(?:InteractiveWebAssembly|InteractiveAuto)[^""']*\1", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<Routes\b[^>]*@rendermode\s*=\s*(?:""[^""]*(?:InteractiveWebAssembly|InteractiveAuto)[^""]*""|'[^']*(?:InteractiveWebAssembly|InteractiveAuto)[^']*')", RegexOptions.IgnoreCase)]
     private static partial Regex RoutesForbiddenRenderModeRegex();
 
     [GeneratedRegex(@"@rendermode\s+(?:RenderMode\.)?(?:InteractiveWebAssembly|InteractiveAuto)(?:RenderMode)?\b")]
