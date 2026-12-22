@@ -452,7 +452,7 @@ Restart the backend/web resources after setting secrets. No-cover Save Draft/Pub
 
 - Auth branches (feature/auth/entra, feature/auth/auth0, feature/auth/keycloak) define role assignment
 - In dev, you may need to seed your user with the `Curator` role
-- Check `.squad/` or auth branch configuration for role assignment logic
+- Check auth branch configuration for role assignment logic
 
 ### Network Shows Cloud API Calls During Curation
 

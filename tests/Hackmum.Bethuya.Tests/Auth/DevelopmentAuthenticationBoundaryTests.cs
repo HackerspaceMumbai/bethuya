@@ -16,9 +16,8 @@ namespace Hackmum.Bethuya.Tests.Auth;
 /// Characterizes the <b>current</b> (pre-persona-switching) development authentication
 /// boundary described in <c>docs/development-authentication.md</c>. These tests intentionally
 /// prove the existing fixed-admin behavior — they are not testing a desired future state and
-/// must not be "fixed" to make a different persona possible. See
-/// <c>.squad/decisions/inbox/copilot-dev-persona-auth.md</c> for the proposed future boundary
-/// that a later layer will implement.
+/// must not be "fixed" to make a different persona possible. A separate persona-switching layer
+/// addresses that future boundary.
 /// </summary>
 public class DevelopmentAuthenticationBoundaryTests : IAsyncDisposable
 {

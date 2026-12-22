@@ -6,8 +6,7 @@
 > used as the baseline for a future persona-switching design. **It does not implement, and
 > is not a prerequisite for approving, any persona switching, toolbar, seeder, new roles, or
 > v2 domain changes.** Those are out of scope for this layer (PR1 of the Developer Testing
-> Harness stack) and are tracked separately — see the proposed boundary recorded in
-> `.squad/decisions/inbox/copilot-dev-persona-auth.md`.
+> Harness stack) and are tracked separately.
 >
 > **Superseded by Layer 2 (PR2, branch `indcoder-developer-identity-switching`):**
 > The defect described in "The fixed-admin defect, precisely stated" and the future design
@@ -18,7 +17,6 @@
 > selected persona key from Web SSR cookie to Backend via `X-Bethuya-Dev-Persona` header
 > on all 7 Refit clients. The sections below remain as historical characterization; the
 > behavior they describe now applies ONLY to the "no persona selected" (Case 1) path.
-> See `.squad/decisions/inbox/tank-persona-fail-closed-default.md` for the Layer 2 contract.
 
 ## Why this document exists
 
@@ -170,8 +168,7 @@ Audit / Decision record path (Hackmum.Bethuya.Core.Models.Decision)
    continue to authorize every request as the fixed admin regardless of what the toolbar
    claims, silently defeating the point of persona-based test coverage. This is the central
    reason a future persona-switching layer must change the Backend's authentication
-   decision, not just the Web UI's display state — see the proposed decision in
-   `.squad/decisions/inbox/copilot-dev-persona-auth.md`.
+   decision, not just the Web UI's display state.
 4. **The fail-closed guard is a separate, already-hardened control.**
    `EnsureInsecureDevAuthAllowed` in `BethuyaAuthenticationExtensions` throws
    `InvalidOperationException` if `Authentication:Provider=None` is selected outside the
