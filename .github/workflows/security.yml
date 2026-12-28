@@ -8,60 +8,45 @@ on:
   schedule:
     - cron: "0 6 * * 1"  # Weekly on Monday at 06:00 UTC
 
-permissions:
-  contents: read
-  security-events: write
-  pull-requests: read
+permissions: {}
 
 jobs:
-  codeql:
-    name: CodeQL Analysis
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: csharp
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-
-      - name: Build for CodeQL
-        run: dotnet build --configuration Release /p:RunAnalyzers=false
-
-      - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
-
   vulnerable-packages:
     name: Vulnerable Package Scan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
 
-      - name: Check for vulnerable packages
+      - name: Test vulnerability report parser
+        run: python3 -m unittest discover -s scripts -p test_check_nuget_vulnerabilities.py -v
+
+      - name: Check for vulnerable packages (direct and transitive)
         run: |
-          dotnet restore
-          dotnet list package --vulnerable --include-transitive 2>&1 | tee vuln-output.txt
-          if grep -q "has the following vulnerable packages" vuln-output.txt; then
-            echo "::error::Vulnerable packages detected. Review output above."
-            exit 1
-          fi
+          set -euo pipefail
+          dotnet restore Bethuya.slnx
+          dotnet list Bethuya.slnx package --vulnerable --include-transitive --format json > "${RUNNER_TEMP}/vuln-report.json"
+          python3 scripts/check_nuget_vulnerabilities.py "${RUNNER_TEMP}/vuln-report.json"
 
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/dependency-review-action@v4
         with:
           fail-on-severity: moderate

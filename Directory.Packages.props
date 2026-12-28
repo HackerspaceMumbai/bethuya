@@ -37,6 +37,8 @@
     <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.13" />
+    <!-- Remediates GHSA-r5w3-c3gf-w53h (CVE-2026-142212, High) pulled transitively by Aspire.Hosting* 17.0.0; remove once Aspire.Hosting* depends on YamlDotNet >= 18.1.2. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Auth0.AspNetCore.Authentication" Version="1.7.0" />
     <!-- Blazor auth components (AuthorizeView, CascadingAuthenticationState, etc.) -->
     <PackageVersion Include="Microsoft.AspNetCore.Components.Authorization" Version="10.0.15" />

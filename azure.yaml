@@ -14,16 +14,11 @@
 # Subsequent deploys:
 #   azd deploy         # deploy only (infrastructure already provisioned)
 #
-# Required GitHub repository secrets (for CI/CD — see .github/workflows/azure-deploy.yml):
-#   AZURE_CLIENT_ID      — app registration with federated GitHub OIDC credential
-#   AZURE_TENANT_ID      — Azure AD tenant
-#   AZURE_SUBSCRIPTION_ID
-#   POSTGRES_PASSWORD    — stable value mapped to Aspire parameter `postgres-password`
-#                          via env key `Parameters__postgres_password`
-#
-# Required GitHub repository variables:
+# Azure deployment is run manually with azd (automated GitHub Actions deployment workflow removed).
+# Required azd / operator inputs:
 #   AZURE_ENV_NAME       — e.g. "production"
 #   AZURE_LOCATION       — e.g. "eastus"
+#   Parameters__postgres_password — stable value mapped to Aspire parameter `postgres-password`
 #
 # App runtime secrets are seeded and rotated directly in Azure Key Vault.
 # They are intentionally not passed through AZD manifests or workflow YAML.
