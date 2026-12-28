@@ -63,7 +63,7 @@ public sealed class CommunityGraphRenderTests
         var cut = context.Render<global::Bethuya.Hybrid.Shared.Pages.CommunityGraph>();
         cut.Find("[data-test='graph-error']");
         api.GetGraphAsync(Arg.Any<CancellationToken>()).Returns(new CommunityGraphSnapshot([], [], [], [], DateTimeOffset.UtcNow, false, []));
-        cut.Find("[data-test='graph-retry'] button").Click();
+        await cut.Find("[data-test='graph-retry'] button").ClickAsync();
         await Assert.That(cut.Find("[data-test='graph-empty']").TextContent).Contains("No verified participation");
     }
 

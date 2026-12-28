@@ -28,10 +28,10 @@ public sealed class EventDetailRenderTests
         planning.GetActiveCycleAsync(eventId, Arg.Any<CancellationToken>()).Returns(cycle);
         planning.GenerateDraftAsync(cycle.CycleId, Arg.Any<GeneratePlannerDraftDto>(), Arg.Any<CancellationToken>()).Returns(cycle);
         var cut = ctx.Render<EventDetail>(p => p.Add(c => c.EventId, eventId));
-        cut.Find("[data-test=session-card] button").Click();
+        await cut.Find("[data-test=session-card] button").ClickAsync();
         var editor = cut.FindComponent<SessionSpeakerEditor>();
         await cut.InvokeAsync(() => editor.FindComponents<BbInputField<string>>()[0].Instance.ValueChanged.InvokeAsync("Human edited"));
-        cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").Click();
+        await cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").ClickAsync();
 
         await cut.Find("[data-test=ai-draft-btn] button").ClickAsync();
 
@@ -55,17 +55,17 @@ public sealed class EventDetailRenderTests
         planning.GetActiveCycleAsync(eventId, Arg.Any<CancellationToken>()).Returns(cycle);
         planning.ApproveDraftAsync(cycle.CycleId, Arg.Any<ApprovePlannerDraftDto>(), Arg.Any<CancellationToken>()).Returns(cycle);
         var cut = ctx.Render<EventDetail>(p => p.Add(c => c.EventId, eventId));
-        cut.Find("[data-test=add-session-btn] button").Click();
+        await cut.Find("[data-test=add-session-btn] button").ClickAsync();
         await cut.InvokeAsync(() => cut.FindComponents<BbInput>()[0].Instance.ValueChanged.InvokeAsync("Manual panel"));
-        cut.FindAll("input[type=time]")[0].Change("10:00:00");
-        cut.FindAll("input[type=time]")[1].Change("10:30:00");
+        await cut.FindAll("input[type=time]")[0].ChangeAsync("10:00:00");
+        await cut.FindAll("input[type=time]")[1].ChangeAsync("10:30:00");
         var editor = cut.FindComponent<SessionSpeakerEditor>();
-        editor.Find("[data-test=add-session-speaker] button").Click();
+        await editor.Find("[data-test=add-session-speaker] button").ClickAsync();
         await cut.InvokeAsync(() => editor.FindComponents<BbInputField<string>>()[0].Instance.ValueChanged.InvokeAsync("First"));
-        editor.Find("[data-test=add-session-speaker] button").Click();
+        await editor.Find("[data-test=add-session-speaker] button").ClickAsync();
         await cut.InvokeAsync(() => editor.FindComponents<BbInputField<string>>()[2].Instance.ValueChanged.InvokeAsync("Second"));
-        cut.FindAll("button").First(b => b.TextContent.Trim() == "Add").Click();
-        cut.Find("[data-test=approve-btn] button").Click();
+        await cut.FindAll("button").First(b => b.TextContent.Trim() == "Add").ClickAsync();
+        await cut.Find("[data-test=approve-btn] button").ClickAsync();
 
         await planning.Received(1).ApproveDraftAsync(cycle.CycleId,
             Arg.Is<ApprovePlannerDraftDto>(request => request.Blocks != null &&
@@ -98,7 +98,7 @@ public sealed class EventDetailRenderTests
         var approval = cut.Find("[data-test=approve-btn] button").ClickAsync();
         await Assert.That(cut.Find("[data-test=schedule-editor]").HasAttribute("inert")).IsTrue();
         await Assert.That(cut.Find("[data-test=publish-btn] button").HasAttribute("disabled")).IsTrue();
-        cut.Find("[data-test=session-card] button").Click();
+        await cut.Find("[data-test=session-card] button").ClickAsync();
         await cut.InvokeAsync(() => cut.FindComponents<BbInput>()[0].Instance.ValueChanged.InvokeAsync("Changed while approving"));
         response.SetResult(cycle);
         await approval;
@@ -130,7 +130,7 @@ public sealed class EventDetailRenderTests
         const string editedMarkdown = "| 09:00 | 10:00 | Updated |";
         await cut.InvokeAsync(() => cut.FindComponents<BbTextarea>()[1].Instance.ValueChanged.InvokeAsync(editedMarkdown));
         var approval = cut.Find("[data-test=approve-btn] button").ClickAsync();
-        cut.Find("[data-test=session-card] button").Click();
+        await cut.Find("[data-test=session-card] button").ClickAsync();
         var editor = cut.FindComponent<SessionSpeakerEditor>();
         await cut.InvokeAsync(() => editor.FindComponents<BbInputField<string>>()[0].Instance.ValueChanged.InvokeAsync("New speaker"));
         var approvedDraft = CreateDraft(eventId) with
@@ -145,9 +145,16 @@ public sealed class EventDetailRenderTests
 
         await Assert.That(cut.Find("input[placeholder='Session title']").GetAttribute("value")).IsEqualTo("Updated");
         await Assert.That(cut.FindComponent<SessionSpeakerEditor>().Find("input").GetAttribute("value")).IsEqualTo("New speaker");
-        cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").Click();
-        cut.Find("[data-test=approve-btn] button").Click();
+        await cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").ClickAsync();
+        await cut.Find("[data-test=approve-btn] button").ClickAsync();
         await planning.Received(2).ApproveDraftAsync(Arg.Any<Guid>(), Arg.Any<ApprovePlannerDraftDto>(), Arg.Any<CancellationToken>());
+        var secondApproval = (ApprovePlannerDraftDto)planning.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(IPlanningCycleApi.ApproveDraftAsync))
+            .ElementAt(1)
+            .GetArguments()[1]!;
+        await Assert.That(secondApproval.Blocks).IsNotNull();
+        await Assert.That(secondApproval.Blocks!.Single().Title).IsEqualTo("Updated");
+        await Assert.That(secondApproval.Blocks!.Single().Speakers.Single().Name).IsEqualTo("New speaker");
     }
 
     [Test]
@@ -172,7 +179,7 @@ public sealed class EventDetailRenderTests
         const string editedMarkdown = "| 09:00 | 10:00 | Updated |";
         await cut.InvokeAsync(() => cut.FindComponents<BbTextarea>()[1].Instance.ValueChanged.InvokeAsync(editedMarkdown));
         var approval = cut.Find("[data-test=approve-btn] button").ClickAsync();
-        cut.Find("[data-test=session-card] button").Click();
+        await cut.Find("[data-test=session-card] button").ClickAsync();
         await cut.InvokeAsync(() => cut.FindComponents<BbTextarea>()[1].Instance.ValueChanged.InvokeAsync("Changed description"));
         var approvedDraft = CreateDraft(eventId) with
         {
@@ -184,9 +191,9 @@ public sealed class EventDetailRenderTests
         response.SetResult(cycle with { ActiveDraft = approvedDraft });
         await approval;
 
-        cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Cancel").Click();
+        await cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Cancel").ClickAsync();
         await Assert.That(cut.Find("[data-test=session-card]").TextContent).Contains("Updated");
-        cut.Find("[data-test=approve-btn] button").Click();
+        await cut.Find("[data-test=approve-btn] button").ClickAsync();
         await planning.Received(2).ApproveDraftAsync(Arg.Any<Guid>(), Arg.Any<ApprovePlannerDraftDto>(), Arg.Any<CancellationToken>());
     }
 
@@ -210,23 +217,23 @@ public sealed class EventDetailRenderTests
         var cut = ctx.Render<EventDetail>(p => p.Add(c => c.EventId, eventId));
         if (editState is "open" or "title")
         {
-            cut.Find("[data-test=session-card] button").Click();
+            await cut.Find("[data-test=session-card] button").ClickAsync();
             if (editState == "title")
             {
                 await cut.InvokeAsync(() => cut.FindComponents<BbInput>()[0].Instance.ValueChanged.InvokeAsync("Changed session"));
-                cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").Click();
+                await cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").ClickAsync();
             }
         }
         else if (editState == "deleted")
         {
-            cut.FindAll("[data-test=session-card] button")[^1].Click();
+            await cut.FindAll("[data-test=session-card] button")[^1].ClickAsync();
         }
         else
         {
-            cut.Find("[data-test=add-session-btn] button").Click();
+            await cut.Find("[data-test=add-session-btn] button").ClickAsync();
         }
 
-        cut.Find("[data-test=approve-btn] button").Click();
+        await cut.Find("[data-test=approve-btn] button").ClickAsync();
 
         await planning.DidNotReceive().ApproveDraftAsync(Arg.Any<Guid>(), Arg.Any<ApprovePlannerDraftDto>(), Arg.Any<CancellationToken>());
         await Assert.That(cut.Markup).Contains("timeline");
@@ -253,16 +260,16 @@ public sealed class EventDetailRenderTests
         var cut = ctx.Render<EventDetail>(p => p.Add(c => c.EventId, eventId));
         if (editState != "unchanged")
         {
-            cut.Find("[data-test=session-card] button").Click();
+            await cut.Find("[data-test=session-card] button").ClickAsync();
             var editor = cut.FindComponent<SessionSpeakerEditor>();
             await cut.InvokeAsync(() => editor.FindComponents<BbInputField<string>>()[0].Instance.ValueChanged.InvokeAsync("Changed"));
             if (editState == "saved")
             {
-                cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").Click();
+                await cut.FindAll("[data-test=session-card] button").First(b => b.TextContent.Trim() == "Save").ClickAsync();
             }
         }
 
-        cut.Find("[data-test=publish-btn] button").Click();
+        await cut.Find("[data-test=publish-btn] button").ClickAsync();
         if (editState == "unchanged")
         {
             await planning.Received(1).PublishAsync(Arg.Any<Guid>(), Arg.Any<PublishPlanningCycleDto>(), Arg.Any<CancellationToken>());
@@ -292,7 +299,7 @@ public sealed class EventDetailRenderTests
                 DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null, draft));
         var cut = ctx.Render<EventDetail>(p => p.Add(c => c.EventId, eventId));
 
-        cut.Find("[data-test=approve-btn] button").Click();
+        await cut.Find("[data-test=approve-btn] button").ClickAsync();
 
         await planning.DidNotReceive().ApproveDraftAsync(Arg.Any<Guid>(), Arg.Any<ApprovePlannerDraftDto>(), Arg.Any<CancellationToken>());
         await Assert.That(cut.Markup).Contains("duplicate");
@@ -321,14 +328,14 @@ public sealed class EventDetailRenderTests
         ctx.Services.AddBlazorBlueprintComponents();
         List<SessionSpeaker> speakers = [new() { Name = "One", GitHubHandle = "one", Role = "Host" }];
         var cut = ctx.Render<SessionSpeakerEditor>(p => p.Add(c => c.Speakers, speakers));
-        cut.Find("[data-test=add-session-speaker] button").Click();
+        await cut.Find("[data-test=add-session-speaker] button").ClickAsync();
         await cut.InvokeAsync(() => cut.FindComponents<BbInputField<string>>()[2].Instance.ValueChanged.InvokeAsync("Two"));
         await cut.InvokeAsync(() => cut.FindComponents<BbInputField<string>>()[3].Instance.ValueChanged.InvokeAsync("two"));
         await Assert.That(speakers[1].Name).IsEqualTo("Two");
         await Assert.That(speakers[1].GitHubHandle).IsEqualTo("two");
         await cut.InvokeAsync(() => cut.FindComponents<BbInputField<string>>()[0].Instance.ValueChanged.InvokeAsync("Renamed host"));
         await Assert.That(speakers[0].Role).IsEqualTo("Host");
-        cut.FindAll("[data-test=remove-session-speaker] button")[0].Click();
+        await cut.FindAll("[data-test=remove-session-speaker] button")[0].ClickAsync();
         await Assert.That(speakers.Single().Name).IsEqualTo("Two");
         await Assert.That(cut.Find("label").GetAttribute("for")).IsEqualTo(cut.Find("input").Id);
     }
