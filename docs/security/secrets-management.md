@@ -122,6 +122,13 @@ flowchart TD
 
 ## CI/CD hardening notes
 
-- GitHub workflow uses OIDC (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`) only.
+- The obsolete GitHub Actions Azure deployment workflow (`.github/workflows/azure-deploy.yml`) has been removed; Azure deployment is a manually authorized operation using the existing `azd` setup.
 - Runtime app secrets are not passed via workflow YAML.
 - `.azure/` and generated infra artifacts remain excluded from source control.
+
+### Manual `azd` preflight
+
+Before any manually authorized `azd` provisioning or deployment:
+
+1. Verify the intended Azure tenant and subscription, and confirm the selected `azd` environment.
+2. Verify that the existing PostgreSQL credential is being reused. Do not generate or rotate the credential during routine deployment.
