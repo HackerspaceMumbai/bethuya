@@ -212,7 +212,7 @@ public class CurationViewRenderTests
 
         cut.Find("[data-test='generate-curation-proposal-btn'] button").Click();
         cut.WaitForElement("[data-test='cohort-suggestion-modal']");
-        cut.Find("[data-test='generate-suggestions-btn']").Click();
+        await cut.Find("[data-test='generate-suggestions-btn']").ClickAsync();
 
         cut.WaitForAssertion(() =>
         {

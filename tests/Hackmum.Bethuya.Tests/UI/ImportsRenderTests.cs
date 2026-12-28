@@ -391,7 +391,7 @@ public class ImportsRenderTests
         cut.Render();
 
         cut.WaitForState(() => cut.FindAll("[data-test='commit-import']").Count == 1, TimeSpan.FromSeconds(5));
-        cut.Find("[data-test='commit-import'] button").Click();
+        await cut.Find("[data-test='commit-import'] button").ClickAsync();
         cut.WaitForState(() => cut.Markup.Contains("Two rows failed validation."), TimeSpan.FromSeconds(5));
 
         await importApi.Received(1).CommitAsync(failedBatchId, Arg.Any<CancellationToken>());
@@ -483,7 +483,7 @@ public class ImportsRenderTests
         cut.WaitForState(() => cut.FindAll("[data-test='import-preview-unavailable']").Count == 1, TimeSpan.FromSeconds(5));
         await Assert.That(cut.FindAll("[data-test='commit-import']")).IsEmpty();
 
-        cut.Find("[data-test='import-preview-unavailable'] button").Click();
+        await cut.Find("[data-test='import-preview-unavailable'] button").ClickAsync();
         cut.WaitForState(() => cut.FindAll("[data-test='commit-import']").Count == 1, TimeSpan.FromSeconds(5));
 
         await importApi.Received(1).GetPreviewAsync(batchId, Arg.Any<CancellationToken>());
@@ -593,7 +593,7 @@ public class ImportsRenderTests
         cut.Render();
 
         cut.WaitForState(() => cut.FindAll("[data-test='import-preview-unavailable']").Count == 1, TimeSpan.FromSeconds(5));
-        cut.Find("[data-test='import-preview-unavailable'] button").Click();
+        await cut.Find("[data-test='import-preview-unavailable'] button").ClickAsync();
 
         // The retry should refresh _batch alongside _preview, so the Commit button stays hidden
         // once the freshly-fetched batch/preview both report an error — even though the batch

@@ -105,7 +105,7 @@ public sealed class OpportunityEngineTests
         await Assert.That(cut.Find("[data-test='selected-opportunity-status']").TextContent)
             .Contains("Needs Review");
 
-        cut.Find("[data-test='action-approve'] button").Click();
+        await cut.Find("[data-test='action-approve'] button").ClickAsync();
 
         await Assert.That(cut.Markup).Contains("Approved locally for this demo session");
         await Assert.That(cut.Find("[data-test='selected-opportunity-status']").TextContent)
@@ -120,7 +120,7 @@ public sealed class OpportunityEngineTests
         await using var ctx = CreateContext();
         var cut = ctx.Render<OpportunityEngine>();
 
-        cut.Find("[data-test='view-matches-action'] button").Click();
+        await cut.Find("[data-test='view-matches-action'] button").ClickAsync();
 
         await Assert.That(cut.Find("[data-test='selected-opportunity-title']").TextContent)
             .Contains("Workshop Speaker");
@@ -142,7 +142,7 @@ public sealed class OpportunityEngineTests
         await using var ctx = CreateContext();
         var cut = ctx.Render<OpportunityEngine>();
 
-        cut.Find("[data-test='champion-inspect'] button").Click();
+        await cut.Find("[data-test='champion-inspect'] button").ClickAsync();
 
         await Assert.That(cut.Find("[data-test='selected-opportunity-panel']").TextContent)
             .Contains("Priya Menon");
@@ -158,7 +158,7 @@ public sealed class OpportunityEngineTests
         await using var ctx = CreateContext();
         var cut = ctx.Render<OpportunityEngine>();
 
-        cut.Find("[data-test='workspace-tab-risks-interventions']").Click();
+        await cut.Find("[data-test='workspace-tab-risks-interventions']").ClickAsync();
 
         var scrollCalls = ctx.JSInterop.Invocations
             .Where(i => i.Identifier == "bethuyaOpportunityEngine.scrollToSection")
