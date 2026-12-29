@@ -55,7 +55,7 @@ _BINARY_FILES_RE = re.compile(r"^Binary files .+ and .+ differ$")
 
 _REQUIRE_AUTH_CALL_RE = re.compile(r"\.RequireAuthorization\s*\(")
 _MIDDLEWARE_AUTH_CALL_RE = re.compile(
-    r"\b(UseAuthentication|UseAuthorization|UseSecurityDefaults)\s*\("
+    r"\b(UseAuthentication|UseAuthorization|UseBethuyaAuthentication|UseSecurityDefaults)\s*\("
 )
 _ALLOW_ANON_CALL_RE = re.compile(r"\bAllowAnonymous\s*\(")
 _DISABLE_ANTIFORGERY_RE = re.compile(r"\b(?:DisableAntiforgery\s*\(|IgnoreAntiforgeryToken\b)")
@@ -69,7 +69,7 @@ _ATTR_QUALIFIED_NAME_RE = re.compile(r"^(?:global::)?(?:[A-Za-z_]\w*\.)*([A-Za-z
 _MULTILINE_ATTR_FRAGMENT_RE = re.compile(
     r"^\s*,?\s*(?:(?:assembly|module|field|event|method|param|property|return|type)\s*:\s*)?"
     r"(?:global::)?(?:[A-Za-z_]\w*\.)*(Authorize|AllowAnonymous)(?:Attribute)?"
-    r"(?:\s*\(.*\))?\s*(?:,|\]\s*)$"
+    r"(?:\s*\([^;]*?)?\s*(?:,|\]\s*)?(?:\s*//.*)?$"
 )
 
 _TEST_ATTR_RE = re.compile(r"\[\s*(?:Test|Fact|Theory|TestMethod|Arguments)\b")
@@ -114,11 +114,11 @@ _TEST_FILE_RE = re.compile(
 
 _SECURITY_PATH_RE = re.compile(
     r"^(?:"
-    r"ServiceDefaults/(?:Auth|Security)/.*"
+    r"ServiceDefaults/(?:Extensions\.cs|(?:Auth|Security)/.*)"
     r"|src/(?:.+/)?(?:Auth|Security)/.*"
     r"|src/Hackmum\.Bethuya\.AI/.*"
     r"|src/Hackmum\.Bethuya\.Agents/.*"
-    r"|src/(?:.+/)?(?:CurationFairnessService|InclusionSignalsNormalizer)\.cs"
+    r"|src/(?:.+/)?(?:CurationFairnessService|InclusionSignalsNormalizer|CommunityPassportAccessPolicy)\.cs"
     r"|AppHost/(?:.+/)?Security/.*"
     r"|AppHost/(?:.+/)?Extensions/AuthExtensions\.cs"
     r")$",
@@ -294,14 +294,38 @@ def _parse_diff_git_paths(rest: str) -> tuple[str, str]:
     if not rest:
         raise ClassificationError("Malformed 'diff --git' header: empty paths.")
 
-    if rest[0] == '"' or '" "' in rest or rest.endswith('"'):
+    if rest[0] == '"':
         first, idx = _read_maybe_quoted(rest, 0)
         if idx >= len(rest) or rest[idx] != " ":
             raise ClassificationError("Malformed 'diff --git' header: expected two paths.")
-        second, end = _read_maybe_quoted(rest, idx + 1)
-        if end != len(rest):
-            # Fallback if unquoted second path had spaces
+        if idx + 1 < len(rest) and rest[idx + 1] == '"':
+            second, end = _read_maybe_quoted(rest, idx + 1)
+            if end != len(rest):
+                raise ClassificationError("Malformed 'diff --git' header: trailing tokens after quoted path.")
+        else:
             second = rest[idx + 1 :]
+    elif rest.endswith('"'):
+        # Unquoted source (possibly containing spaces) and quoted destination.
+        first = ""
+        second = ""
+        search_pos = 0
+        while True:
+            split_idx = rest.find(' "b/', search_pos)
+            if split_idx == -1:
+                raise ClassificationError(
+                    "Malformed 'diff --git' header: missing quoted 'b/' destination path."
+                )
+            candidate_first = rest[:split_idx]
+            try:
+                candidate_second, end = _read_maybe_quoted(rest, split_idx + 1)
+            except ClassificationError:
+                search_pos = split_idx + 1
+                continue
+            if end == len(rest):
+                first = candidate_first
+                second = candidate_second
+                break
+            search_pos = split_idx + 1
     else:
         split_idx = rest.find(" b/")
         if split_idx == -1:
@@ -617,13 +641,21 @@ def _find_csharp_attributes(line: str) -> set[str]:
                 seg_start = i + 1
             i += 1
 
-        if bracket_depth == 0:
-            for seg in segments:
-                base = _extract_attr_base_name(seg)
-                if base:
-                    found.add(base)
+        # Flush trailing segment when '[' is unclosed (multiline attribute list,
+        # e.g. `[Authorize(` or `[HttpGet, AllowAnonymous`).
+        if bracket_depth > 0:
+            segments.append(line[seg_start:n])
 
-    # Also detect single-line fragments from multi-line attribute lists (e.g. `AllowAnonymous]`)
+        for seg in segments:
+            # Strip trailing line comment from an unclosed attribute segment.
+            if bracket_depth > 0 and "//" in seg:
+                seg = seg.split("//", 1)[0]
+            base = _extract_attr_base_name(seg)
+            if base:
+                found.add(base)
+
+    # Also detect standalone/fragment lines from multi-line attribute lists
+    # (e.g. `AllowAnonymous`, `AllowAnonymous]`, `Authorize(`, `AllowAnonymous,`).
     m_frag = _MULTILINE_ATTR_FRAGMENT_RE.match(line)
     if m_frag:
         found.add(m_frag.group(1))

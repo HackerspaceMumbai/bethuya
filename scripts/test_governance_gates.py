@@ -360,7 +360,7 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
         m_proc, mapping, _ = self._run_mapper_map(cls)
         self.assertEqual(m_proc.returncode, 0)
         self.assertEqual(mapping["coverage_gaps"], [])
-        self.assertTrue(len(mapping["advisory_gaps"]) > 0)
+        self.assertGreater(len(mapping["advisory_gaps"]), 0)
         e_proc, evaluation, summary = self._run_mapper_evaluate(
             cls,
             mapping,
@@ -610,27 +610,27 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
         self._assert_protected_path_all_ops("nuget.config", "docs/nuget-old.config")
 
     def test_35_secret_lines_are_never_leaked_in_output_or_summary(self):
-        secret_token = "ghp_SUPERSECRETTOKENVALUE1234567890"
+        canary_marker = "DIFF_LINE_CANARY_1234567890"
         diff = _make_modify_diff(
             "src/Hackmum.Bethuya.Backend/Controllers/LeakCheck.cs",
-            [f"[Authorize] // {secret_token}"],
-            [f"[AllowAnonymous] // {secret_token}"],
+            [f"[Authorize] // {canary_marker}"],
+            [f"[AllowAnonymous] // {canary_marker}"],
         )
         proc, cls = self._run_classifier(diff)
         self.assertEqual(proc.returncode, 0)
         cls_text = json.dumps(cls)
-        self.assertNotIn(secret_token, cls_text)
+        self.assertNotIn(canary_marker, cls_text)
         m_proc, mapping, diff_summary = self._run_mapper_map(cls, write_summary=True)
         self.assertEqual(m_proc.returncode, 0)
-        self.assertNotIn(secret_token, json.dumps(mapping))
-        self.assertNotIn(secret_token, diff_summary)
+        self.assertNotIn(canary_marker, json.dumps(mapping))
+        self.assertNotIn(canary_marker, diff_summary)
         e_proc, _, ci_summary = self._run_mapper_evaluate(
             cls,
             mapping,
             {"diff-gate": "success", "build-and-test": "success", "e2e": "skipped"},
         )
         self.assertEqual(e_proc.returncode, 0)
-        self.assertNotIn(secret_token, ci_summary)
+        self.assertNotIn(canary_marker, ci_summary)
 
     def test_36_isolated_mode_prevents_shadowing_argparse_and_scripts_triggers_governance(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -723,10 +723,12 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
 
     def test_40_expanded_security_paths(self):
         paths = [
+            "ServiceDefaults/Extensions.cs",
             "src/Hackmum.Bethuya.AI/Routing/AIRouter.cs",
             "src/Hackmum.Bethuya.Agents/Implementations/CuratorAgent.cs",
             "src/Hackmum.Bethuya.Backend/Services/CurationFairnessService.cs",
             "src/Hackmum.Bethuya.Backend/Services/InclusionSignalsNormalizer.cs",
+            "src/Hackmum.Bethuya.Backend/Services/CommunityPassportAccessPolicy.cs",
         ]
         for path in paths:
             with self.subTest(path=path):
@@ -735,7 +737,12 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
                 self.assertIn("Security", data["gates"], f"Security gate not triggered for {path}")
 
     def test_41_removed_auth_middleware_calls_trigger_security(self):
-        for call in ("app.UseAuthentication();", "app.UseAuthorization();", "app.UseSecurityDefaults();"):
+        for call in (
+            "app.UseAuthentication();",
+            "app.UseAuthorization();",
+            "app.UseBethuyaAuthentication();",
+            "app.UseSecurityDefaults();",
+        ):
             with self.subTest(call=call):
                 diff_rem = _make_modify_diff(
                     "src/Hackmum.Bethuya.Backend/Program.cs",
@@ -798,6 +805,87 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.assertIn("Security", data["gates"], f"Failed on added: {line}")
                 self.assertTrue(any(f["kind"] == "added_allow_anonymous" for f in data["findings"]))
+
+    def test_48_multiline_authorize_and_allow_anonymous_attributes(self):
+        # Removing [Authorize(\n    Roles = "Admin"\n)]
+        diff_rem = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ["[Authorize(", '    Roles = "Admin"', ")]"],
+            ["// removed"],
+        )
+        proc_r, data_r = self._run_classifier(diff_rem)
+        self.assertEqual(proc_r.returncode, 0, proc_r.stdout + proc_r.stderr)
+        self.assertIn("Security", data_r["gates"])
+        self.assertTrue(any(f["kind"] == "removed_authorize" for f in data_r["findings"]))
+
+        # Adding [\n    AllowAnonymous\n]
+        diff_add = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ["// before"],
+            ["[", "    AllowAnonymous", "]"],
+        )
+        proc_a, data_a = self._run_classifier(diff_add)
+        self.assertEqual(proc_a.returncode, 0, proc_a.stdout + proc_a.stderr)
+        self.assertIn("Security", data_a["gates"])
+        self.assertTrue(any(f["kind"] == "added_allow_anonymous" for f in data_a["findings"]))
+
+        # Adding standalone AllowAnonymous inside an existing multiline attribute block
+        diff_mid = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ["// before"],
+            ["    AllowAnonymous"],
+        )
+        proc_m, data_m = self._run_classifier(diff_mid)
+        self.assertEqual(proc_m.returncode, 0, proc_m.stdout + proc_m.stderr)
+        self.assertIn("Security", data_m["gates"])
+        self.assertTrue(any(f["kind"] == "added_allow_anonymous" for f in data_m["findings"]))
+
+        # False-positive guard: comments / string literals / normal code must NOT trigger
+        diff_fp = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ["// before"],
+            [
+                "// AllowAnonymous",
+                'var note = "AllowAnonymous";',
+                "public bool AllowAnonymous { get; set; }",
+            ],
+        )
+        proc_fp, data_fp = self._run_classifier(diff_fp)
+        self.assertEqual(proc_fp.returncode, 0, proc_fp.stdout + proc_fp.stderr)
+        self.assertNotIn("Security", data_fp["gates"])
+
+    def test_49_rename_unquoted_source_with_spaces_and_quoted_destination(self):
+        diff = (
+            'diff --git a/old name.txt "b/m\\303\\251moire.txt"\n'
+            "similarity index 100%\n"
+            "rename from old name.txt\n"
+            'rename to "m\\303\\251moire.txt"\n'
+        )
+        proc, data = self._run_classifier(diff)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len(data["files"]), 1)
+        self.assertEqual(data["files"][0]["status"], "R")
+        self.assertEqual(data["files"][0]["old_path"], "old name.txt")
+        self.assertEqual(data["files"][0]["new_path"], "mémoire.txt")
+
+        # Also verify real git --git-range rename with spaces + non-ASCII destination.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._init_temp_repo(Path(tmp))
+            (repo / "old name.txt").write_text("hello\n", encoding="utf-8")
+            self._git(repo, "add", ".")
+            self._git(repo, "commit", "-m", "base")
+            base = self._git(repo, "rev-parse", "HEAD")
+
+            self._git(repo, "checkout", "-b", "rename-mixed")
+            self._git(repo, "mv", "old name.txt", "mémoire.txt")
+            self._git(repo, "commit", "-m", "rename")
+            head = self._git(repo, "rev-parse", "HEAD")
+
+            g_proc, g_data = self._run_classifier_git_range(repo, base, head)
+            self.assertEqual(g_proc.returncode, 0, g_proc.stdout + g_proc.stderr)
+            self.assertEqual(g_data["files"][0]["status"], "R")
+            self.assertEqual(g_data["files"][0]["old_path"], "old name.txt")
+            self.assertEqual(g_data["files"][0]["new_path"], "mémoire.txt")
 
     def test_43_mapping_integrity_rejects_removed_required_job(self):
         diff = _make_modify_diff(".github/workflows/ci.yml", ["a"], ["b"])
