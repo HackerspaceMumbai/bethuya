@@ -69,7 +69,7 @@ _ATTR_QUALIFIED_NAME_RE = re.compile(r"^(?:global::)?(?:[A-Za-z_]\w*\.)*([A-Za-z
 _MULTILINE_ATTR_FRAGMENT_RE = re.compile(
     r"^\s*(?:,\s*)?(?:(?:assembly|module|field|event|method|param|property|return|type)\s*:\s*)?"
     r"(?:global::)?(?:[A-Za-z_]\w*\.)*(Authorize|AllowAnonymous)(?:Attribute)?"
-    r"(?:[ \t]*\([^;]*$|[ \t]*[,\]][ \t]*(?://.*)?$|[ \t]*(?://.*)?$)"
+    r"(?:\s*\([^;]*$|\s*[,\]]\s*$|\s*$)"
 )
 
 _TEST_ATTR_RE = re.compile(r"\[\s*(?:Test|Fact|Theory|TestMethod|Arguments)\b")
@@ -656,10 +656,35 @@ def _find_csharp_attributes(line: str) -> set[str]:
 
     # Also detect standalone/fragment lines from multi-line attribute lists
     # (e.g. `AllowAnonymous`, `AllowAnonymous]`, `Authorize(`, `AllowAnonymous,`).
-    m_frag = _MULTILINE_ATTR_FRAGMENT_RE.match(line)
+    m_frag = _MULTILINE_ATTR_FRAGMENT_RE.match(_strip_line_comment(line))
     if m_frag:
         found.add(m_frag.group(1))
     return found
+
+
+def _strip_line_comment(line: str) -> str:
+    """Strip a trailing C# // line comment outside string/char literals."""
+    i = 0
+    n = len(line)
+    in_quote: str | None = None
+    while i < n:
+        ch = line[i]
+        if in_quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_quote:
+                in_quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            return line[:i]
+        i += 1
+    return line
 
 
 def _record_finding(

@@ -841,6 +841,28 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
         self.assertIn("Security", data_m["gates"])
         self.assertTrue(any(f["kind"] == "added_allow_anonymous" for f in data_m["findings"]))
 
+        # Removing multiline Authorize with semicolon in trailing comment
+        diff_comment = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ['    Authorize(Policy = "Admin") // Admin only; keep protected'],
+            ["// removed"],
+        )
+        proc_c, data_c = self._run_classifier(diff_comment)
+        self.assertEqual(proc_c.returncode, 0, proc_c.stdout + proc_c.stderr)
+        self.assertIn("Security", data_c["gates"])
+        self.assertTrue(any(f["kind"] == "removed_authorize" for f in data_c["findings"]))
+
+        # Removing multiline Authorize with form feed (U+000C) before '('
+        diff_ff = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
+            ['    Authorize\x0c(Policy = "Admin")'],
+            ["// removed"],
+        )
+        proc_ff, data_ff = self._run_classifier(diff_ff)
+        self.assertEqual(proc_ff.returncode, 0, proc_ff.stdout + proc_ff.stderr)
+        self.assertIn("Security", data_ff["gates"])
+        self.assertTrue(any(f["kind"] == "removed_authorize" for f in data_ff["findings"]))
+
         # False-positive guard: comments / string literals / normal code must NOT trigger
         diff_fp = _make_modify_diff(
             "src/Hackmum.Bethuya.Backend/Controllers/MultiLine.cs",
