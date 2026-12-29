@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -886,6 +887,35 @@ class GovernanceClassifierAndMapperTests(GovernanceGatesTestBase):
             self.assertEqual(g_data["files"][0]["status"], "R")
             self.assertEqual(g_data["files"][0]["old_path"], "old name.txt")
             self.assertEqual(g_data["files"][0]["new_path"], "mémoire.txt")
+
+    def test_50_multiline_attribute_regex_no_backtracking(self):
+        long_line = "    Authorize(" + (" " * 5000) + ";"
+        diff = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/Backtrack.cs",
+            [long_line],
+            ["// removed"],
+        )
+        start = time.monotonic()
+        proc, data = self._run_classifier(diff)
+        elapsed = time.monotonic() - start
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertLess(elapsed, 2.0, f"Classifier took too long ({elapsed:.2f}s) on long whitespace line")
+        self.assertNotIn("Security", data["gates"])
+
+        # Confirm valid multiline Authorize( with long trailing spaces still triggers and stays fast.
+        valid_long_line = "[Authorize(" + (" " * 5000)
+        diff_valid = _make_modify_diff(
+            "src/Hackmum.Bethuya.Backend/Controllers/Backtrack.cs",
+            [valid_long_line, '    Policy = "Admin"', ")]"],
+            ["// removed"],
+        )
+        start_v = time.monotonic()
+        proc_v, data_v = self._run_classifier(diff_valid)
+        elapsed_v = time.monotonic() - start_v
+        self.assertEqual(proc_v.returncode, 0, proc_v.stdout + proc_v.stderr)
+        self.assertLess(elapsed_v, 2.0, f"Classifier took too long ({elapsed_v:.2f}s) on valid long line")
+        self.assertIn("Security", data_v["gates"])
+        self.assertTrue(any(f["kind"] == "removed_authorize" for f in data_v["findings"]))
 
     def test_43_mapping_integrity_rejects_removed_required_job(self):
         diff = _make_modify_diff(".github/workflows/ci.yml", ["a"], ["b"])

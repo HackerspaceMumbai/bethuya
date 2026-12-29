@@ -67,9 +67,9 @@ _ATTR_TARGET_PREFIX_RE = re.compile(
 )
 _ATTR_QUALIFIED_NAME_RE = re.compile(r"^(?:global::)?(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)$")
 _MULTILINE_ATTR_FRAGMENT_RE = re.compile(
-    r"^\s*,?\s*(?:(?:assembly|module|field|event|method|param|property|return|type)\s*:\s*)?"
+    r"^\s*(?:,\s*)?(?:(?:assembly|module|field|event|method|param|property|return|type)\s*:\s*)?"
     r"(?:global::)?(?:[A-Za-z_]\w*\.)*(Authorize|AllowAnonymous)(?:Attribute)?"
-    r"(?:\s*\([^;]*?)?\s*(?:,|\]\s*)?(?:\s*//.*)?$"
+    r"(?:[ \t]*\([^;]*$|[ \t]*[,\]][ \t]*(?://.*)?$|[ \t]*(?://.*)?$)"
 )
 
 _TEST_ATTR_RE = re.compile(r"\[\s*(?:Test|Fact|Theory|TestMethod|Arguments)\b")
