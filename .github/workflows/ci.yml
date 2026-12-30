@@ -272,6 +272,7 @@ jobs:
           path: TestResults/E2E/
           retention-days: 14
 
+  # Note: pull_request runs this workflow YAML from the PR head; GitHub Rulesets and CODEOWNERS must protect .github/workflows/** and scripts/**.
   diff-gate:
     name: Governance Diff Gate
     runs-on: ubuntu-latest
@@ -286,8 +287,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run governance classifier and mapping unit tests
-        run: python3 -I -m unittest discover -s scripts -p test_governance_gates.py -v
+      - name: Extract trusted governance scripts from base commit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BASE_SHA:-}" || ! "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid or missing BASE_SHA; failing closed."
+            exit 1
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::BASE_SHA commit is unavailable locally; failing closed."
+            exit 1
+          fi
+          rm -rf "${RUNNER_TEMP}/governance-base"
+          mkdir -p "${RUNNER_TEMP}/governance-base"
+          git show "${BASE_SHA}:scripts/governance_diff_classifier.py" > "${RUNNER_TEMP}/governance-base/governance_diff_classifier.py"
+          git show "${BASE_SHA}:scripts/governance_gate_mapper.py" > "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py"
+          test -s "${RUNNER_TEMP}/governance-base/governance_diff_classifier.py"
+          test -s "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py"
 
       - name: Classify pull request diff
         env:
@@ -297,7 +315,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "${RUNNER_TEMP}/governance"
-          python3 -I scripts/governance_diff_classifier.py \
+          python3 -I "${RUNNER_TEMP}/governance-base/governance_diff_classifier.py" \
             --git-range "${BASE_SHA}" "${HEAD_SHA}" \
             --labels-json "${PR_LABELS_JSON}" \
             --output-json "${RUNNER_TEMP}/governance/classification.json"
@@ -305,7 +323,7 @@ jobs:
       - name: Map triggered gates and write reviewer summary
         run: |
           set -euo pipefail
-          python3 -I scripts/governance_gate_mapper.py map \
+          python3 -I "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py" map \
             --classification-json "${RUNNER_TEMP}/governance/classification.json" \
             --output-json "${RUNNER_TEMP}/governance/mapping.json" \
             --summary-file "${GITHUB_STEP_SUMMARY}"
@@ -320,6 +338,10 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: Run governance classifier and mapping unit tests
+        if: success()
+        run: python3 -I -m unittest discover -s scripts -p test_governance_gates.py -v
+
   ci-gate:
     name: Governance CI Gate
     runs-on: ubuntu-latest
@@ -332,6 +354,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4.2.2
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Download governance classification
@@ -343,14 +366,27 @@ jobs:
 
       - name: Evaluate final governance gate
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           DIFF_GATE_RESULT: ${{ needs.diff-gate.result }}
           BUILD_AND_TEST_RESULT: ${{ needs.build-and-test.result }}
           E2E_RESULT: ${{ needs.e2e.result }}
         run: |
           set -euo pipefail
+          if [[ -z "${BASE_SHA:-}" || ! "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid or missing BASE_SHA; failing closed."
+            exit 1
+          fi
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "::error::BASE_SHA commit is unavailable locally; failing closed."
+            exit 1
+          fi
+          rm -rf "${RUNNER_TEMP}/governance-base"
+          mkdir -p "${RUNNER_TEMP}/governance-base"
+          git show "${BASE_SHA}:scripts/governance_gate_mapper.py" > "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py"
+          test -s "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py"
           mkdir -p "${RUNNER_TEMP}/governance"
           python3 -I -c 'import json, os, pathlib; pathlib.Path(os.environ["RUNNER_TEMP"], "governance", "job-results.json").write_text(json.dumps({"diff-gate": os.environ.get("DIFF_GATE_RESULT", ""), "build-and-test": os.environ.get("BUILD_AND_TEST_RESULT", ""), "e2e": os.environ.get("E2E_RESULT", "")}), encoding="utf-8")'
-          python3 -I scripts/governance_gate_mapper.py evaluate \
+          python3 -I "${RUNNER_TEMP}/governance-base/governance_gate_mapper.py" evaluate \
             --classification-json "${RUNNER_TEMP}/governance/classification.json" \
             --mapping-json "${RUNNER_TEMP}/governance/mapping.json" \
             --job-results-json "${RUNNER_TEMP}/governance/job-results.json" \
