@@ -50,15 +50,23 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build-and-test
 
+    env:
+      E2E_DB_CONN: "Host=localhost;Port=5432;Database=BethuyaE2EDb;Username=postgres;Password=DummySecret"
+
     services:
-      sqlserver:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+      postgres:
+        image: postgres:18
         env:
-          SA_PASSWORD: "BethuyaCI-Dev2025"
-          ACCEPT_EULA: "Y"
-          MSSQL_PID: Developer
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: "DummySecret"
+          POSTGRES_DB: BethuyaE2EDb
         ports:
-          - 1433:1433
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d BethuyaE2EDb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Checkout
@@ -83,54 +91,46 @@ jobs:
       - name: Install Playwright browsers
         run: pwsh tests/Hackmum.Bethuya.E2E/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
 
-      - name: Wait for SQL Server
+      - name: Wait for PostgreSQL
         run: |
-          echo "Waiting for SQL Server to accept connections..."
-          SQLCMD=""
-          if [ -f /opt/mssql-tools18/bin/sqlcmd ]; then
-            SQLCMD="/opt/mssql-tools18/bin/sqlcmd -C"
-          elif [ -f /opt/mssql-tools/bin/sqlcmd ]; then
-            SQLCMD="/opt/mssql-tools/bin/sqlcmd"
-          fi
-          if [ -z "$SQLCMD" ]; then
-            echo "sqlcmd not found — falling back to nc + sleep..."
-            for i in $(seq 1 30); do
-              if nc -z -w 1 localhost 1433 2>/dev/null; then
-                echo "Port 1433 open — sleeping 15s for SQL Server to initialise..."
-                sleep 15
-                break
+          echo "Waiting for PostgreSQL to accept connections..."
+          for i in $(seq 1 30); do
+            if command -v pg_isready > /dev/null 2>&1; then
+              if pg_isready -h localhost -p 5432 -U postgres -d BethuyaE2EDb > /dev/null 2>&1; then
+                echo "PostgreSQL is accepting connections."
+                exit 0
               fi
-              echo "Attempt $i/30 — retrying in 3s..."
-              sleep 3
-            done
-          else
-            for i in $(seq 1 30); do
-              if $SQLCMD -S localhost,1433 -U sa -P "BethuyaCI-Dev2025" -Q "SELECT 1" -l 3 > /dev/null 2>&1; then
-                echo "SQL Server is accepting connections."
-                break
-              fi
-              echo "Attempt $i/30 — retrying in 3s..."
-              sleep 3
-            done
-          fi
+            elif nc -z -w 1 localhost 5432 2>/dev/null; then
+              echo "PostgreSQL port 5432 is accepting connections."
+              exit 0
+            fi
+            echo "Attempt $i/30 — retrying in 2s..."
+            sleep 2
+          done
+          echo "PostgreSQL did not start in time." && exit 1
 
       - name: Create E2E database schema
         env:
           ASPNETCORE_ENVIRONMENT: Development
           DOTNET_ENVIRONMENT: Development
-          ConnectionStrings__BethuyaDb: "Server=localhost,1433;Database=BethuyaE2EDb;User Id=sa;Password=BethuyaCI-Dev2025;TrustServerCertificate=True;Encrypt=False"
+          ConnectionStrings__BethuyaDb: "${{ env.E2E_DB_CONN }}"
         run: |
+          set -euo pipefail
           dotnet run --project src/Bethuya.MigrationService/Bethuya.MigrationService.csproj \
-            --no-build --no-launch-profile --configuration Release
+            --no-build --no-launch-profile --configuration Release 2>&1 | tee /tmp/migration.log
+          if ! grep -q "Database schema is ready\." /tmp/migration.log; then
+            echo "::error::MigrationService did not log 'Database schema is ready.' — inspect migration logs above."
+            exit 1
+          fi
 
       - name: Start backend API
         env:
           ASPNETCORE_ENVIRONMENT: Development
-          ConnectionStrings__BethuyaDb: "Server=localhost,1433;Database=BethuyaE2EDb;User Id=sa;Password=BethuyaCI-Dev2025;TrustServerCertificate=True;Encrypt=False"
+          ConnectionStrings__BethuyaDb: "${{ env.E2E_DB_CONN }}"
         run: |
           dotnet run --project src/Hackmum.Bethuya.Backend/Hackmum.Bethuya.Backend.csproj \
             --no-build --no-launch-profile --configuration Release \
-            --urls http://localhost:5247 &
+            --urls http://localhost:5247 > /tmp/backend.log 2>&1 &
           echo $! > /tmp/backend.pid
 
       - name: Wait for backend API
@@ -144,7 +144,9 @@ jobs:
             echo "Attempt $i/30 — retrying in 2s..."
             sleep 2
           done
-          echo "Backend API did not start in time." && exit 1
+          echo "Backend API did not start in time. Logs:"
+          cat /tmp/backend.log || true
+          exit 1
 
       - name: Start web app
         env:
@@ -187,20 +189,22 @@ jobs:
       - name: Start sample planner and backend
         env:
           ASPNETCORE_ENVIRONMENT: Development
-          ConnectionStrings__BethuyaDb: "Server=localhost,1433;Database=BethuyaE2EDb;User Id=sa;Password=BethuyaCI-Dev2025;TrustServerCertificate=True;Encrypt=False"
+          ConnectionStrings__BethuyaDb: "${{ env.E2E_DB_CONN }}"
           Planner__EnableDevelopmentSample: "true"
           PlannerInvoker__Enabled: "true"
           PlannerInvoker__DevelopmentSample: "true"
           PlannerInvoker__BaseUrl: http://localhost:8088
         run: |
           dotnet run --project src/Hackmum.Bethuya.Agents.Planner.Hosted/Hackmum.Bethuya.Agents.Planner.Hosted.csproj \
-            --no-build --no-launch-profile --configuration Release &
+            --no-build --no-launch-profile --configuration Release > /tmp/planner.log 2>&1 &
           echo $! > /tmp/planner.pid
           dotnet run --project src/Hackmum.Bethuya.Backend/Hackmum.Bethuya.Backend.csproj \
             --no-build --no-launch-profile --configuration Release \
-            --urls http://localhost:5248 &
+            --urls http://localhost:5248 > /tmp/sample-backend.log 2>&1 &
           echo $! > /tmp/sample-backend.pid
-          for url in http://localhost:8088/readiness http://localhost:5248/health; do
+          for entry in "http://localhost:8088/readiness|/tmp/planner.log" "http://localhost:5248/health|/tmp/sample-backend.log"; do
+            url="${entry%|*}"
+            logfile="${entry#*|}"
             ready=false
             for i in $(seq 1 30); do
               if curl -sf "$url" > /dev/null 2>&1; then
@@ -210,7 +214,10 @@ jobs:
               sleep 2
             done
             if [ "$ready" != true ]; then
-              echo "Service did not become ready: $url" && exit 1
+              echo "Service did not become ready: $url"
+              echo "Logs from $logfile:"
+              cat "$logfile" || true
+              exit 1
             fi
           done
 
