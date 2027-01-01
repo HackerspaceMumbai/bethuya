@@ -33,6 +33,23 @@ public class CoverImageFlowTests : BethuyaE2ETest
         var submitBtn = Page.Locator("[data-test='save-draft-btn'] button");
         await Assertions.Expect(submitBtn).ToBeEnabledAsync(new() { Timeout = PerformanceBudgets.InteractiveReadyMs });
 
+        // Collapse the dev persona toolbar if expanded so it does not intercept footer action clicks
+        var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
+        if (await personaToggle.IsVisibleAsync())
+        {
+            await Page.WaitForFunctionAsync("""
+                () => {
+                    const button = document.querySelector("[data-test='dev-persona-toggle'] button");
+                    return button && Array.from(button.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+                }
+                """);
+            if ((await personaToggle.InnerTextAsync()).Contains("Hide dev personas", StringComparison.Ordinal))
+            {
+                await personaToggle.ClickAsync();
+                await Assertions.Expect(Page.Locator("[data-test='persona-selector']")).ToBeHiddenAsync();
+            }
+        }
+
         // Fill required fields only — no cover image
         await Page.GetByPlaceholder("Event title").FillAsync("No Cover Event");
         await Page.GetByPlaceholder("Event description").FillAsync("Event without a cover image");
