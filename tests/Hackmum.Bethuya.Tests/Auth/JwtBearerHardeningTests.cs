@@ -170,6 +170,32 @@ public class JwtBearerHardeningTests : IAsyncDisposable
     [Arguments(BethuyaRoleNames.Attendee, "/organizer-only", HttpStatusCode.Forbidden)]
     [Arguments(BethuyaRoleNames.Organizer, "/admin-only", HttpStatusCode.Forbidden)]
     [Arguments(BethuyaRoleNames.Curator, "/organizer-only", HttpStatusCode.Forbidden)]
+    public async Task ApiAuthentication_Keycloak_MapsRealmAccessOnlyRoles_AndEnforcesPolicies(
+        string role,
+        string path,
+        HttpStatusCode expectedStatus)
+    {
+        var client = await CreateKeycloakTestServerAsync();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            CreateSignedJwt(audience: ApiAudience, realmRoles: [role], flatRoles: null));
+
+        var response = await client.GetAsync(path);
+        await Assert.That(response.StatusCode).IsEqualTo(expectedStatus);
+
+        var whoAmI = await client.GetFromJsonAsync<WhoAmIResponse>("/whoami");
+        await Assert.That(whoAmI).IsNotNull();
+        await Assert.That(whoAmI!.Roles.Count(r => string.Equals(r, role, StringComparison.Ordinal))).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments(BethuyaRoleNames.Admin, "/admin-only", HttpStatusCode.OK)]
+    [Arguments(BethuyaRoleNames.Organizer, "/organizer-only", HttpStatusCode.OK)]
+    [Arguments(BethuyaRoleNames.Curator, "/curator-only", HttpStatusCode.OK)]
+    [Arguments(BethuyaRoleNames.Attendee, "/attendee-only", HttpStatusCode.OK)]
+    [Arguments(BethuyaRoleNames.Attendee, "/organizer-only", HttpStatusCode.Forbidden)]
+    [Arguments(BethuyaRoleNames.Organizer, "/admin-only", HttpStatusCode.Forbidden)]
+    [Arguments(BethuyaRoleNames.Curator, "/organizer-only", HttpStatusCode.Forbidden)]
     public async Task ApiAuthentication_Keycloak_MapsRealmAccessRolesWithoutDuplicates_AndEnforcesPolicies(
         string role,
         string path,

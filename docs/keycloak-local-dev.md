@@ -16,8 +16,10 @@ Start AppHost with Keycloak auth opted in:
 
 ```powershell
 $env:Keycloak__Enabled = "true"
-aspire start --isolated
+aspire start
 ```
+
+> **Note on `--isolated`:** The committed realm JSON allows only the fixed local callback ports (`https://localhost:7112` and `http://localhost:5095`, because Keycloak 26 does not support port wildcards). Running `aspire start --isolated` randomizes `web` ports and requires registering the assigned redirect URI in Keycloak for that run.
 
 When `Keycloak:Enabled=true`:
 
@@ -50,13 +52,13 @@ You have two options to pick up updated realm definitions safely:
    ```powershell
    $env:Keycloak__Enabled = "true"
    $env:Keycloak__DataVolumeName = "bethuya-keycloak-dev-$(Get-Date -Format yyyyMMddHHmmss)"
-   aspire start --isolated
+   aspire start
    ```
    Or disable the persistent volume completely for a one-off run:
    ```powershell
    $env:Keycloak__Enabled = "true"
    $env:Keycloak__DisableDataVolume = "true"
-   aspire start --isolated
+   aspire start
    ```
 2. **Replace your own existing local Keycloak volume** (destructive to your local Keycloak users/state):
    Stop AppHost, identify your project's Keycloak Docker volume with `docker volume ls`, remove only that volume with `docker volume rm <volume-name>`, and restart AppHost with `Keycloak:Enabled=true`.

@@ -111,13 +111,16 @@ if (builder.IsLocalDevelopment())
 {
     keycloak = builder.AddKeycloak("keycloak", 8081);
 
-    if (!string.IsNullOrWhiteSpace(keycloakDataVolumeName))
+    if (!keycloakDisableDataVolume)
     {
-        keycloak.WithDataVolume(keycloakDataVolumeName);
-    }
-    else if (!keycloakDisableDataVolume)
-    {
-        keycloak.WithDataVolume();
+        if (!string.IsNullOrWhiteSpace(keycloakDataVolumeName))
+        {
+            keycloak.WithDataVolume(keycloakDataVolumeName);
+        }
+        else
+        {
+            keycloak.WithDataVolume();
+        }
     }
 
     if (keycloakAuthEnabled)

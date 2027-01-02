@@ -34,6 +34,17 @@ internal sealed class KeycloakBackendAccessTokenHandler(
     BethuyaCircuitServicesAccessor circuitServicesAccessor,
     IHttpContextAccessor httpContextAccessor) : DelegatingHandler
 {
+    private static readonly HashSet<string> TerminalRefreshErrors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "invalid_grant",
+        "invalid_client",
+        "invalid_token",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "session_invalidated",
+        "token_not_found"
+    };
+
     protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken cancellationToken)
@@ -46,7 +57,9 @@ internal sealed class KeycloakBackendAccessTokenHandler(
         var (user, circuitNotifier) = await ResolveCurrentUserAsync().ConfigureAwait(false);
         if (user?.Identity?.IsAuthenticated is not true)
         {
-            return CreateUnauthorizedResponse();
+            // Forward genuinely anonymous requests without credentials so public Backend
+            // endpoints (e.g., GET /api/events) keep working and Backend enforces authz.
+            return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
         }
 
         var sessionId = KeycloakSessionConstants.GetSessionId(user);
@@ -71,19 +84,28 @@ internal sealed class KeycloakBackendAccessTokenHandler(
 
         if (!tokenResult.Succeeded || tokenResult.Token?.AccessToken is not { } accessToken)
         {
-            // Refresh failed or token record vanished: fail closed and invalidate this session only.
-            tokenStore.InvalidateSession(sessionId);
-            if (circuitNotifier is not null)
+            if (IsTerminalRefreshFailure(tokenResult.FailedResult?.Error))
             {
-                await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
+                // Terminal auth failure or missing token record: fail closed and invalidate this session only.
+                tokenStore.InvalidateSession(sessionId);
+                if (circuitNotifier is not null)
+                {
+                    await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
+                }
+
+                return CreateUnauthorizedResponse();
             }
 
-            return CreateUnauthorizedResponse();
+            // Transient failure (e.g., Keycloak 503 / network error): preserve session for retry.
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         }
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken.ToString());
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
+
+    private static bool IsTerminalRefreshFailure(string? error)
+        => !string.IsNullOrWhiteSpace(error) && TerminalRefreshErrors.Contains(error);
 
     private async Task<(ClaimsPrincipal? User, CircuitSessionNotifier? Notifier)> ResolveCurrentUserAsync()
     {

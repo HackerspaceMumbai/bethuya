@@ -17,6 +17,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using NSubstitute;
 
 namespace Hackmum.Bethuya.Tests.Auth;
@@ -154,7 +155,8 @@ public sealed class KeycloakSessionTokenManagementTests
         };
 
         using var invoker = new HttpMessageInvoker(handler);
-        using var response = await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test"), CancellationToken.None);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+        using var response = await invoker.SendAsync(request, CancellationToken.None);
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(capturedToken).IsEqualTo("tok-prerender");
@@ -232,7 +234,8 @@ public sealed class KeycloakSessionTokenManagementTests
         circuitAccessor.Services = circuitServices;
         try
         {
-            using var first = await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test"), CancellationToken.None);
+            using var firstReq = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+            using var first = await invoker.SendAsync(firstReq, CancellationToken.None);
             await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await Assert.That(innerCalled).IsEqualTo(0);
             await Assert.That(store.IsSessionActive("sid-fail")).IsFalse();
@@ -240,7 +243,8 @@ public sealed class KeycloakSessionTokenManagementTests
 
             // Subsequent call cannot reuse expired identity and does not even invoke tokenManager again.
             tokenManager.ClearReceivedCalls();
-            using var second = await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test"), CancellationToken.None);
+            using var secondReq = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+            using var second = await invoker.SendAsync(secondReq, CancellationToken.None);
             await Assert.That(second.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await Assert.That(innerCalled).IsEqualTo(0);
             await tokenManager.DidNotReceive().GetAccessTokenAsync(
@@ -295,6 +299,22 @@ public sealed class KeycloakSessionTokenManagementTests
         builder.AddBethuyaWebAuthentication();
         builder.AddBethuyaKeycloakWebTokenManagement();
 
+        // Register a sentinel callback BEFORE building so we prove event chaining preserves prior handlers.
+        var previousCallbackRan = false;
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, oidc =>
+        {
+            var prior = oidc.Events.OnTokenValidated;
+            oidc.Events.OnTokenValidated = async ctx =>
+            {
+                if (prior is not null)
+                {
+                    await prior(ctx);
+                }
+
+                previousCallbackRan = true;
+            };
+        });
+
         await using var app = builder.Build();
         var oidcOptions = app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>()
             .Get(OpenIdConnectDefaults.AuthenticationScheme);
@@ -306,6 +326,129 @@ public sealed class KeycloakSessionTokenManagementTests
         var storeDirect = app.Services.GetRequiredService<KeycloakServerSideTokenStore>();
         var storeInterface = app.Services.GetRequiredService<IUserTokenStore>();
         await Assert.That(ReferenceEquals(storeDirect, storeInterface)).IsTrue();
+
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "user-chain")], "Cookies", "name", "roles"));
+        var properties = new AuthenticationProperties();
+        var httpContext = new DefaultHttpContext { RequestServices = app.Services };
+        var validatedContext = new TokenValidatedContext(
+            httpContext,
+            new AuthenticationScheme(OpenIdConnectDefaults.AuthenticationScheme, null, typeof(OpenIdConnectHandler)),
+            oidcOptions,
+            principal,
+            properties)
+        {
+            TokenEndpointResponse = new OpenIdConnectMessage
+            {
+                AccessToken = "access-tok-chain",
+                RefreshToken = "refresh-tok-chain",
+                IdToken = "id-tok-chain",
+                ExpiresIn = "300",
+                Scope = "openid profile email"
+            }
+        };
+
+        await oidcOptions.Events.OnTokenValidated(validatedContext);
+
+        await Assert.That(previousCallbackRan).IsTrue();
+        var sid = KeycloakSessionConstants.GetSessionId(principal);
+        await Assert.That(sid).IsNotNull().And.IsNotEmpty();
+        await Assert.That(storeDirect.IsSessionActive(sid)).IsTrue();
+
+        var storedTokens = properties.GetTokens().ToArray();
+        await Assert.That(storedTokens.Length).IsEqualTo(1);
+        await Assert.That(storedTokens[0].Name).IsEqualTo("id_token");
+        await Assert.That(storedTokens[0].Value).IsEqualTo("id-tok-chain");
+    }
+
+    [Test]
+    public async Task Handler_AnonymousRequest_StripsSpoofedAuthorizationAndForwardsAnonymously()
+    {
+        var store = new KeycloakServerSideTokenStore(TimeProvider.System);
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        var tokenManager = Substitute.For<IUserTokenManager>();
+
+        var forwarded = false;
+        System.Net.Http.Headers.AuthenticationHeaderValue? forwardedAuth = null;
+        var handler = new KeycloakBackendAccessTokenHandler(
+            tokenManager,
+            store,
+            circuitAccessor,
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() })
+        {
+            InnerHandler = new StubHandler(req =>
+            {
+                forwarded = true;
+                forwardedAuth = req.Headers.Authorization;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            })
+        };
+
+        using var invoker = new HttpMessageInvoker(handler);
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/events");
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "spoofed-anon-token");
+
+        using var resp = await invoker.SendAsync(req, CancellationToken.None);
+
+        await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That(forwarded).IsTrue();
+        await Assert.That(forwardedAuth).IsNull();
+        await tokenManager.DidNotReceive().GetAccessTokenAsync(
+            Arg.Any<ClaimsPrincipal>(),
+            Arg.Any<UserTokenRequestParameters?>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Test]
+    public async Task Handler_TransientRefreshFailure_PreservesSessionAndReturnsServiceUnavailable()
+    {
+        var timeProvider = TimeProvider.System;
+        var store = new KeycloakServerSideTokenStore(timeProvider);
+        store.TryStoreInitialSession("sid-transient", CreateUserToken("at-old", "rt-valid", timeProvider.GetUtcNow().AddSeconds(10)));
+
+        var notifier = new CircuitSessionNotifier();
+        var notified = 0;
+        notifier.SessionInvalidated += () =>
+        {
+            Interlocked.Increment(ref notified);
+            return Task.CompletedTask;
+        };
+
+        var tokenManager = Substitute.For<IUserTokenManager>();
+        tokenManager.GetAccessTokenAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<UserTokenRequestParameters?>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromResult<TokenResult<UserToken>>(TokenResult.Failure("server_error", "HTTP 503")));
+
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        await using var circuitServices = new ServiceCollection()
+            .AddSingleton<AuthenticationStateProvider>(new StaticAuthStateProvider(CreatePrincipal("u-t", "sid-transient")))
+            .AddSingleton(notifier)
+            .BuildServiceProvider();
+
+        var innerCalled = 0;
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        {
+            InnerHandler = new StubHandler(_ =>
+            {
+                Interlocked.Increment(ref innerCalled);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            })
+        };
+
+        using var invoker = new HttpMessageInvoker(handler);
+        circuitAccessor.Services = circuitServices;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+            using var resp = await invoker.SendAsync(req, CancellationToken.None);
+
+            await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+            await Assert.That(innerCalled).IsEqualTo(0);
+            await Assert.That(store.IsSessionActive("sid-transient")).IsTrue();
+            await Assert.That(notified).IsEqualTo(0);
+        }
+        finally
+        {
+            circuitAccessor.Services = null;
+        }
     }
 
     [Test]
@@ -586,8 +729,9 @@ public sealed class KeycloakSessionTokenManagementTests
         circuitAccessor.Services = circuitServices;
         try
         {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
             await Assert.That(async () =>
-                    await invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test"), cts.Token))
+                    await invoker.SendAsync(req, cts.Token))
                 .Throws<OperationCanceledException>();
 
             await Assert.That(store.IsSessionActive("sid-cancel")).IsTrue();
@@ -686,6 +830,7 @@ public sealed class KeycloakSessionTokenManagementTests
         ClaimsPrincipal user)
     {
         var sp = new ServiceCollection()
+            .AddLogging()
             .AddSingleton(store)
             .AddSingleton(authService)
             .AddSingleton(tokenManager)

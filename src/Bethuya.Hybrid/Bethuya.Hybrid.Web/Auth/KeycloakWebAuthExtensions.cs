@@ -157,7 +157,7 @@ internal static class KeycloakWebAuthExtensions
             var sessionId = KeycloakSessionConstants.GetSessionId(context.User);
             if (tokenStore.IsSessionActive(sessionId))
             {
-                context.Response.Redirect(safeReturnUrl);
+                await Results.LocalRedirect(safeReturnUrl).ExecuteAsync(context).ConfigureAwait(false);
                 return;
             }
         }
