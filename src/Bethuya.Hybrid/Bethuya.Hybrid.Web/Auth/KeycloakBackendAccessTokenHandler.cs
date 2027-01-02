@@ -100,6 +100,18 @@ internal sealed class KeycloakBackendAccessTokenHandler(
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         }
 
+        // Recheck session activity after async token retrieval so a concurrent sign-out or
+        // terminal refresh failure cannot forward a just-returned access token.
+        if (!tokenStore.IsSessionActive(sessionId))
+        {
+            if (circuitNotifier is not null)
+            {
+                await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
+            }
+
+            return CreateUnauthorizedResponse();
+        }
+
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken.ToString());
         return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
     }

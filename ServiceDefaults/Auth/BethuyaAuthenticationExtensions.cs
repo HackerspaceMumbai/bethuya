@@ -89,6 +89,13 @@ public static class BethuyaAuthenticationExtensions
             return builder;
         }
 
+        if (authOptions.Provider == AuthProviderType.Keycloak
+            && string.IsNullOrWhiteSpace(authOptions.Keycloak.Audience))
+        {
+            throw new InvalidOperationException(
+                "Authentication:Keycloak:Audience must be configured when Authentication:Provider is set to Keycloak.");
+        }
+
         var isDevelopment = builder.Environment.IsDevelopment();
         var services = builder.Services;
         services.AddAuthentication()

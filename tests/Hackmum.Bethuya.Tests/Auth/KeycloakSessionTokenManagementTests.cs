@@ -399,6 +399,64 @@ public sealed class KeycloakSessionTokenManagementTests
     }
 
     [Test]
+    public async Task Handler_SessionInvalidatedDuringTokenRetrieval_RejectsReturnedTokenWithoutForwarding()
+    {
+        var timeProvider = TimeProvider.System;
+        var store = new KeycloakServerSideTokenStore(timeProvider);
+        store.TryStoreInitialSession("sid-race", CreateUserToken("at-old", "rt-old", timeProvider.GetUtcNow().AddSeconds(10)));
+
+        var notifier = new CircuitSessionNotifier();
+        var notified = 0;
+        notifier.SessionInvalidated += () =>
+        {
+            Interlocked.Increment(ref notified);
+            return Task.CompletedTask;
+        };
+
+        var tokenManager = Substitute.For<IUserTokenManager>();
+        tokenManager.GetAccessTokenAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<UserTokenRequestParameters?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                // Simulate concurrent sign-out invalidating the session while refresh is in flight.
+                store.InvalidateSession("sid-race");
+                return Task.FromResult(TokenResult.Success(
+                    CreateUserToken("at-raced", "rt-raced", timeProvider.GetUtcNow().AddMinutes(5))));
+            });
+
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        await using var circuitServices = new ServiceCollection()
+            .AddSingleton<AuthenticationStateProvider>(new StaticAuthStateProvider(CreatePrincipal("u-race", "sid-race")))
+            .AddSingleton(notifier)
+            .BuildServiceProvider();
+
+        var forwarded = false;
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        {
+            InnerHandler = new StubHandler(_ =>
+            {
+                forwarded = true;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            })
+        };
+
+        using var invoker = new HttpMessageInvoker(handler);
+        circuitAccessor.Services = circuitServices;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+            using var resp = await invoker.SendAsync(req, CancellationToken.None);
+
+            await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            await Assert.That(forwarded).IsFalse();
+            await Assert.That(notified).IsEqualTo(1);
+        }
+        finally
+        {
+            circuitAccessor.Services = null;
+        }
+    }
+
+    [Test]
     public async Task Handler_TransientRefreshFailure_PreservesSessionAndReturnsServiceUnavailable()
     {
         var timeProvider = TimeProvider.System;

@@ -104,6 +104,16 @@ var keycloakApiAudience = string.IsNullOrWhiteSpace(builder.Configuration["Keycl
     ? "bethuya-api"
     : builder.Configuration["Keycloak:ApiAudience"]!;
 
+if (keycloakAuthEnabled
+    && string.IsNullOrWhiteSpace(keycloakRealmImportPath)
+    && (!string.Equals(keycloakRealm, "bethuya", StringComparison.Ordinal)
+        || !string.Equals(keycloakWebClientId, "bethuya-web", StringComparison.Ordinal)
+        || !string.Equals(keycloakApiAudience, "bethuya-api", StringComparison.Ordinal)))
+{
+    throw new InvalidOperationException(
+        "Non-default Keycloak:Realm, Keycloak:WebClientId, or Keycloak:ApiAudience requires Keycloak:RealmImportPath pointing to a matching realm import directory.");
+}
+
 IResourceBuilder<ParameterResource>? keycloakWebClientSecret = null;
 IResourceBuilder<ParameterResource>? keycloakDevUserPassword = null;
 IResourceBuilder<KeycloakResource>? keycloak = null;

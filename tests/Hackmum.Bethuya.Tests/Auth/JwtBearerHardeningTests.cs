@@ -66,6 +66,26 @@ public class JwtBearerHardeningTests : IAsyncDisposable
     }
 
     [Test]
+    public async Task ApiAuthentication_Keycloak_MissingAudience_ThrowsInvalidOperationException()
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+        {
+            EnvironmentName = Environments.Development
+        });
+
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Authentication:Provider"] = "Keycloak",
+            ["Authentication:Keycloak:Authority"] = "http://localhost:8081/realms/bethuya",
+            ["Authentication:Keycloak:ClientId"] = WebClientId,
+            ["Authentication:Keycloak:Audience"] = ""
+        });
+
+        await Assert.That(() => builder.AddBethuyaApiAuthentication())
+            .Throws<InvalidOperationException>();
+    }
+
+    [Test]
     public async Task ApiAuthentication_EntraAndAuth0_RemainUnchanged()
     {
         var entraOptions = BuildJwtBearerOptions(
