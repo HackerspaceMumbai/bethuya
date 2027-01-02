@@ -16,9 +16,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using NSubstitute;
+using Polly.CircuitBreaker;
+using Polly.Timeout;
+using Refit;
 
 namespace Hackmum.Bethuya.Tests.Auth;
 
@@ -63,6 +67,7 @@ public sealed class KeycloakSessionTokenManagementTests
 
         var capturedAuth = new System.Collections.Concurrent.ConcurrentDictionary<string, string?>();
         var services = new ServiceCollection();
+        services.AddLogging();
         services.AddSingleton(store);
         services.AddSingleton(circuitAccessor);
         services.AddSingleton(throwingHttpContextAccessor);
@@ -145,7 +150,7 @@ public sealed class KeycloakSessionTokenManagementTests
                 CreateUserToken("tok-prerender", "rt-prerender", timeProvider.GetUtcNow().AddMinutes(5)))));
 
         string? capturedToken = null;
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, httpContextAccessor)
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, httpContextAccessor, NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(req =>
             {
@@ -221,7 +226,7 @@ public sealed class KeycloakSessionTokenManagementTests
             .Returns(Task.FromResult<TokenResult<UserToken>>(TokenResult.Failure("invalid_grant", "Refresh token revoked")));
 
         var innerCalled = 0;
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>(), NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(_ =>
             {
@@ -237,6 +242,7 @@ public sealed class KeycloakSessionTokenManagementTests
             using var firstReq = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
             using var first = await invoker.SendAsync(firstReq, CancellationToken.None);
             await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+            await Assert.That(ReferenceEquals(first.RequestMessage, firstReq)).IsTrue();
             await Assert.That(innerCalled).IsEqualTo(0);
             await Assert.That(store.IsSessionActive("sid-fail")).IsFalse();
             await Assert.That(notified).IsEqualTo(1);
@@ -373,7 +379,8 @@ public sealed class KeycloakSessionTokenManagementTests
             tokenManager,
             store,
             circuitAccessor,
-            new HttpContextAccessor { HttpContext = new DefaultHttpContext() })
+            new HttpContextAccessor { HttpContext = new DefaultHttpContext() },
+            NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(req =>
             {
@@ -430,7 +437,7 @@ public sealed class KeycloakSessionTokenManagementTests
             .BuildServiceProvider();
 
         var forwarded = false;
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>(), NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(_ =>
             {
@@ -457,7 +464,7 @@ public sealed class KeycloakSessionTokenManagementTests
     }
 
     [Test]
-    public async Task Handler_TransientRefreshFailure_PreservesSessionAndReturnsServiceUnavailable()
+    public async Task Handler_TransientRefreshFailure_PreservesSessionAndReturnsFailedDependency()
     {
         var timeProvider = TimeProvider.System;
         var store = new KeycloakServerSideTokenStore(timeProvider);
@@ -482,7 +489,7 @@ public sealed class KeycloakSessionTokenManagementTests
             .BuildServiceProvider();
 
         var innerCalled = 0;
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>(), NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(_ =>
             {
@@ -498,7 +505,8 @@ public sealed class KeycloakSessionTokenManagementTests
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
             using var resp = await invoker.SendAsync(req, CancellationToken.None);
 
-            await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+            await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.FailedDependency);
+            await Assert.That(ReferenceEquals(resp.RequestMessage, req)).IsTrue();
             await Assert.That(innerCalled).IsEqualTo(0);
             await Assert.That(store.IsSessionActive("sid-transient")).IsTrue();
             await Assert.That(notified).IsEqualTo(0);
@@ -685,7 +693,7 @@ public sealed class KeycloakSessionTokenManagementTests
 
         string? forwardedToken = null;
         var forwardedCount = 0;
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>(), NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(req =>
             {
@@ -778,7 +786,7 @@ public sealed class KeycloakSessionTokenManagementTests
             .AddSingleton(notifier)
             .BuildServiceProvider();
 
-        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>())
+        var handler = new KeycloakBackendAccessTokenHandler(tokenManager, store, circuitAccessor, Substitute.For<IHttpContextAccessor>(), NullLogger<KeycloakBackendAccessTokenHandler>.Instance)
         {
             InnerHandler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK))
         };
@@ -799,6 +807,227 @@ public sealed class KeycloakSessionTokenManagementTests
         {
             circuitAccessor.Services = null;
         }
+    }
+
+    [Test]
+    [Arguments("HttpRequestException")]
+    [Arguments("TimeoutRejectedException")]
+    [Arguments("BrokenCircuitException")]
+    [Arguments("OperationCanceledException")]
+    public async Task Handler_TransientTokenEndpointException_Returns424KeepsSessionAndLogsTypeOnly(string exceptionKind)
+    {
+        var timeProvider = TimeProvider.System;
+        var store = new KeycloakServerSideTokenStore(timeProvider);
+        store.TryStoreInitialSession("sid-outage", CreateUserToken("at-old", "rt-valid", timeProvider.GetUtcNow().AddSeconds(-5)));
+
+        var notifier = new CircuitSessionNotifier();
+        var notified = 0;
+        notifier.SessionInvalidated += () =>
+        {
+            Interlocked.Increment(ref notified);
+            return Task.CompletedTask;
+        };
+
+        const string secretDetail = "secret-endpoint-detail-do-not-log";
+        Exception toThrow = exceptionKind switch
+        {
+            "HttpRequestException" => new HttpRequestException(secretDetail),
+            "TimeoutRejectedException" => new TimeoutRejectedException(secretDetail),
+            "BrokenCircuitException" => new BrokenCircuitException(secretDetail),
+            "OperationCanceledException" => new OperationCanceledException(secretDetail),
+            _ => throw new ArgumentOutOfRangeException(nameof(exceptionKind))
+        };
+
+        var tokenManager = Substitute.For<IUserTokenManager>();
+        tokenManager.GetAccessTokenAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<UserTokenRequestParameters?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromException<TokenResult<UserToken>>(toThrow));
+
+        var loggerProvider = new CapturingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(b => b.AddProvider(loggerProvider));
+        var logger = loggerFactory.CreateLogger<KeycloakBackendAccessTokenHandler>();
+
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        await using var circuitServices = new ServiceCollection()
+            .AddSingleton<AuthenticationStateProvider>(new StaticAuthStateProvider(CreatePrincipal("user-outage", "sid-outage")))
+            .AddSingleton(notifier)
+            .BuildServiceProvider();
+
+        var innerCalled = 0;
+        var handler = new KeycloakBackendAccessTokenHandler(
+            tokenManager,
+            store,
+            circuitAccessor,
+            Substitute.For<IHttpContextAccessor>(),
+            logger)
+        {
+            InnerHandler = new StubHandler(_ =>
+            {
+                Interlocked.Increment(ref innerCalled);
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            })
+        };
+
+        using var invoker = new HttpMessageInvoker(handler);
+        circuitAccessor.Services = circuitServices;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://backend.local/api/test");
+            using var resp = await invoker.SendAsync(req, CancellationToken.None);
+
+            await Assert.That(resp.StatusCode).IsEqualTo(HttpStatusCode.FailedDependency);
+            await Assert.That(ReferenceEquals(resp.RequestMessage, req)).IsTrue();
+            await Assert.That(innerCalled).IsEqualTo(0);
+            await Assert.That(store.IsSessionActive("sid-outage")).IsTrue();
+            await Assert.That(notified).IsEqualTo(0);
+            await Assert.That(loggerProvider.Entries.Count).IsEqualTo(1);
+            await Assert.That(loggerProvider.Entries[0].Level).IsEqualTo(LogLevel.Warning);
+            await Assert.That(loggerProvider.Entries[0].Message).Contains(exceptionKind);
+            await Assert.That(loggerProvider.Entries[0].Message).DoesNotContain(secretDetail);
+            await Assert.That(loggerProvider.Entries[0].Message).DoesNotContain("user-outage");
+            await Assert.That(loggerProvider.Entries[0].Message).DoesNotContain("sid-outage");
+        }
+        finally
+        {
+            circuitAccessor.Services = null;
+        }
+    }
+
+    public interface ITestProbeApi
+    {
+        [Get("/api/probe")]
+        Task<string> ProbeAsync(CancellationToken ct = default);
+    }
+
+    [Test]
+    public async Task RefitWithStandardResilience_HangingTokenManager_ReturnsSingleApiException424WellUnder30s()
+    {
+        var timeProvider = TimeProvider.System;
+        var store = new KeycloakServerSideTokenStore(timeProvider);
+        store.TryStoreInitialSession("sid-hang", CreateUserToken("at-old", "rt-valid", timeProvider.GetUtcNow().AddSeconds(-5)));
+
+        var calls = 0;
+        var tokenManager = Substitute.For<IUserTokenManager>();
+        tokenManager.GetAccessTokenAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<UserTokenRequestParameters?>(), Arg.Any<CancellationToken>())
+            .Returns(async callInfo =>
+            {
+                Interlocked.Increment(ref calls);
+                await Task.Delay(TimeSpan.FromSeconds(40), callInfo.ArgAt<CancellationToken>(2));
+                return TokenResult.Success(CreateUserToken("at-never", "rt-never", timeProvider.GetUtcNow().AddMinutes(5)));
+            });
+
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(store);
+        services.AddSingleton(circuitAccessor);
+        services.AddSingleton(Substitute.For<IHttpContextAccessor>());
+        services.AddSingleton(tokenManager);
+        services.AddTransient<KeycloakBackendAccessTokenHandler>();
+
+        var refitBuilder = services.AddRefitClient<ITestProbeApi>()
+            .ConfigureHttpClient(c => c.BaseAddress = new Uri("https://backend.local"));
+        // Match ServiceDefaults order: StandardResilienceHandler sits OUTER to KeycloakBackendAccessTokenHandler.
+        refitBuilder.AddStandardResilienceHandler();
+        refitBuilder
+            .AddHttpMessageHandler<KeycloakBackendAccessTokenHandler>()
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        await using var sp = services.BuildServiceProvider();
+        await using var circuitServices = new ServiceCollection()
+            .AddSingleton<AuthenticationStateProvider>(new StaticAuthStateProvider(CreatePrincipal("user-hang", "sid-hang")))
+            .AddSingleton<CircuitSessionNotifier>()
+            .BuildServiceProvider();
+
+        var api = sp.GetRequiredService<ITestProbeApi>();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        circuitAccessor.Services = circuitServices;
+        ApiException? caught = null;
+        try
+        {
+            try
+            {
+                await api.ProbeAsync();
+            }
+            catch (ApiException ex)
+            {
+                caught = ex;
+            }
+        }
+        finally
+        {
+            circuitAccessor.Services = null;
+        }
+
+        sw.Stop();
+        await Assert.That(caught).IsNotNull();
+        await Assert.That(caught!.StatusCode).IsEqualTo(HttpStatusCode.FailedDependency);
+        await Assert.That(calls).IsEqualTo(1);
+        await Assert.That(sw.Elapsed).IsLessThan(TimeSpan.FromSeconds(15));
+        await Assert.That(store.IsSessionActive("sid-hang")).IsTrue();
+    }
+
+    [Test]
+    public async Task RefitWithStandardResilience_TerminalRefreshFailure_ReturnsApiException401()
+    {
+        var timeProvider = TimeProvider.System;
+        var store = new KeycloakServerSideTokenStore(timeProvider);
+        store.TryStoreInitialSession("sid-term", CreateUserToken("at-old", "rt-revoked", timeProvider.GetUtcNow().AddSeconds(-5)));
+
+        var calls = 0;
+        var tokenManager = Substitute.For<IUserTokenManager>();
+        tokenManager.GetAccessTokenAsync(Arg.Any<ClaimsPrincipal>(), Arg.Any<UserTokenRequestParameters?>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                Interlocked.Increment(ref calls);
+                return Task.FromResult<TokenResult<UserToken>>(TokenResult.Failure("invalid_grant", "Session not active"));
+            });
+
+        var circuitAccessor = new BethuyaCircuitServicesAccessor();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton(store);
+        services.AddSingleton(circuitAccessor);
+        services.AddSingleton(Substitute.For<IHttpContextAccessor>());
+        services.AddSingleton(tokenManager);
+        services.AddTransient<KeycloakBackendAccessTokenHandler>();
+
+        var refitBuilder = services.AddRefitClient<ITestProbeApi>()
+            .ConfigureHttpClient(c => c.BaseAddress = new Uri("https://backend.local"));
+        // Match ServiceDefaults order: StandardResilienceHandler sits OUTER to KeycloakBackendAccessTokenHandler.
+        refitBuilder.AddStandardResilienceHandler();
+        refitBuilder
+            .AddHttpMessageHandler<KeycloakBackendAccessTokenHandler>()
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)));
+
+        await using var sp = services.BuildServiceProvider();
+        await using var circuitServices = new ServiceCollection()
+            .AddSingleton<AuthenticationStateProvider>(new StaticAuthStateProvider(CreatePrincipal("user-term", "sid-term")))
+            .AddSingleton<CircuitSessionNotifier>()
+            .BuildServiceProvider();
+
+        var api = sp.GetRequiredService<ITestProbeApi>();
+        circuitAccessor.Services = circuitServices;
+        ApiException? caught = null;
+        try
+        {
+            try
+            {
+                await api.ProbeAsync();
+            }
+            catch (ApiException ex)
+            {
+                caught = ex;
+            }
+        }
+        finally
+        {
+            circuitAccessor.Services = null;
+        }
+
+        await Assert.That(caught).IsNotNull();
+        await Assert.That(caught!.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        await Assert.That(calls).IsEqualTo(1);
+        await Assert.That(store.IsSessionActive("sid-term")).IsFalse();
     }
 
     [Test]

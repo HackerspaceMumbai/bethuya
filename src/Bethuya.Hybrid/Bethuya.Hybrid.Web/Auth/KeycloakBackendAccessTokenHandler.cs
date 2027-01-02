@@ -1,10 +1,13 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Claims;
+using Duende.AccessTokenManagement;
 using Duende.AccessTokenManagement.OpenIdConnect;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Polly;
 
 namespace Bethuya.Hybrid.Web.Auth;
 
@@ -22,18 +25,29 @@ namespace Bethuya.Hybrid.Web.Auth;
 /// <see cref="IHttpContextAccessor"/> is read only when no circuit is active (SSR prerender).
 /// </para>
 /// <para>
-/// On refresh failure it fails the request closed with <c>401 Unauthorized</c>, invalidates the
+/// On terminal refresh failure it fails the request closed with <c>401 Unauthorized</c>, invalidates the
 /// session record in <see cref="KeycloakServerSideTokenStore"/>, and notifies the circuit's
 /// <see cref="CircuitSessionNotifier"/> without fabricating an <see cref="HttpContext"/>,
-/// substituting an identity, or attempting navigation from inside the handler.
+/// substituting an identity, or attempting navigation from inside the handler. On timeout or transient
+/// refresh failure it returns <c>424 Failed Dependency</c> (non-retried by the standard resilience handler)
+/// while preserving the session.
 /// </para>
 /// </remarks>
 internal sealed class KeycloakBackendAccessTokenHandler(
     IUserTokenManager tokenManager,
     KeycloakServerSideTokenStore tokenStore,
     BethuyaCircuitServicesAccessor circuitServicesAccessor,
-    IHttpContextAccessor httpContextAccessor) : DelegatingHandler
+    IHttpContextAccessor httpContextAccessor,
+    ILogger<KeycloakBackendAccessTokenHandler> logger) : DelegatingHandler
 {
+    private static readonly TimeSpan TokenRetrievalTimeout = TimeSpan.FromSeconds(5);
+
+    private static readonly Action<ILogger, string, Exception?> s_tokenRefreshUnavailable =
+        LoggerMessage.Define<string>(
+            LogLevel.Warning,
+            new EventId(3202, "KeycloakTokenRefreshUnavailable"),
+            "Keycloak token refresh unavailable ({ExceptionType}); returning 424 and keeping session.");
+
     private static readonly HashSet<string> TerminalRefreshErrors = new(StringComparer.OrdinalIgnoreCase)
     {
         "invalid_grant",
@@ -71,13 +85,27 @@ internal sealed class KeycloakBackendAccessTokenHandler(
                 await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
             }
 
-            return CreateUnauthorizedResponse();
+            return CreateResponse(HttpStatusCode.Unauthorized, request);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
 
-        var tokenResult = await tokenManager.GetAccessTokenAsync(user, ct: cancellationToken)
-            .ConfigureAwait(false);
+        TokenResult<UserToken> tokenResult;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(TokenRetrievalTimeout);
+        try
+        {
+            tokenResult = await tokenManager.GetAccessTokenAsync(user, ct: timeoutCts.Token)
+                .ConfigureAwait(false);
+        }
+        catch (Exception ex) when (
+            ex is HttpRequestException or ExecutionRejectedException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            // Log exception type only (never message, URL, token, or identity claims).
+            s_tokenRefreshUnavailable(logger, ex.GetType().Name, null);
+            return CreateResponse(HttpStatusCode.FailedDependency, request);
+        }
 
         // Request cancellation is not a refresh-token failure; propagate without invalidating the session.
         cancellationToken.ThrowIfCancellationRequested();
@@ -93,11 +121,12 @@ internal sealed class KeycloakBackendAccessTokenHandler(
                     await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
                 }
 
-                return CreateUnauthorizedResponse();
+                return CreateResponse(HttpStatusCode.Unauthorized, request);
             }
 
-            // Transient failure (e.g., Keycloak 503 / network error): preserve session for retry.
-            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            // If our own 5s timeout caused Duende to return a canceled/transient failure while the
+            // caller is still active, return 424 (non-retried) and preserve the session for retry.
+            return CreateResponse(HttpStatusCode.FailedDependency, request);
         }
 
         // Recheck session activity after async token retrieval so a concurrent sign-out or
@@ -109,7 +138,7 @@ internal sealed class KeycloakBackendAccessTokenHandler(
                 await circuitNotifier.NotifySessionInvalidatedAsync().ConfigureAwait(false);
             }
 
-            return CreateUnauthorizedResponse();
+            return CreateResponse(HttpStatusCode.Unauthorized, request);
         }
 
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken.ToString());
@@ -140,6 +169,6 @@ internal sealed class KeycloakBackendAccessTokenHandler(
         return (httpContextAccessor.HttpContext?.User, null);
     }
 
-    private static HttpResponseMessage CreateUnauthorizedResponse()
-        => new(HttpStatusCode.Unauthorized);
+    private static HttpResponseMessage CreateResponse(HttpStatusCode statusCode, HttpRequestMessage request)
+        => new(statusCode) { RequestMessage = request };
 }
