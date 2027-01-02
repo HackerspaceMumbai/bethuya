@@ -18,6 +18,10 @@
 
 <body>
     <Routes @rendermode="InteractiveServer" />
+    @if (_keycloakSessionFeature is not null)
+    {
+        <Bethuya.Hybrid.Web.Auth.KeycloakSessionMonitor @rendermode="InteractiveServer" />
+    }
     @if (_devPersonaToolbarFeature is not null)
     {
         <Bethuya.Hybrid.Web.Components.Dev.DevPersonaToolbar @rendermode="InteractiveServer" />
@@ -42,9 +46,11 @@
     // constructed — not merely hidden — avoiding a redundant lifecycle (including prerendering)
     // on every request outside Development+Provider=None.
     private Bethuya.Hybrid.Web.Auth.IDevPersonaToolbarFeature? _devPersonaToolbarFeature;
+    private Bethuya.Hybrid.Web.Auth.IKeycloakSessionFeature? _keycloakSessionFeature;
 
     protected override void OnInitialized()
     {
         _devPersonaToolbarFeature = Services.GetService<Bethuya.Hybrid.Web.Auth.IDevPersonaToolbarFeature>();
+        _keycloakSessionFeature = Services.GetService<Bethuya.Hybrid.Web.Auth.IKeycloakSessionFeature>();
     }
 }

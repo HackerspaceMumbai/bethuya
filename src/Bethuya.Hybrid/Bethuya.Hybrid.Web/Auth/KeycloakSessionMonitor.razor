@@ -1,0 +1,63 @@
+@implements IDisposable
+@using Bethuya.Hybrid.Web.Auth
+@inject CircuitSessionNotifier SessionNotifier
+@inject NavigationManager Navigation
+
+@code {
+    private int _disposed;
+
+    protected override void OnInitialized()
+    {
+        SessionNotifier.SessionInvalidated += HandleSessionInvalidatedAsync;
+        if (SessionNotifier.IsInvalidated)
+        {
+            RedirectToSessionExpired();
+        }
+    }
+
+    internal async Task HandleSessionInvalidatedAsync()
+    {
+        if (Volatile.Read(ref _disposed) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (Volatile.Read(ref _disposed) == 0)
+                {
+                    RedirectToSessionExpired();
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Circuit already disposed during teardown; do not throw back into the Refit handler.
+        }
+        catch (TaskCanceledException)
+        {
+            // Circuit disconnected during teardown; do not throw back into the Refit handler.
+        }
+    }
+
+    private void RedirectToSessionExpired()
+    {
+        var returnUrl = Uri.EscapeDataString(Navigation.ToBaseRelativePath(Navigation.Uri) switch
+        {
+            var rel when string.IsNullOrEmpty(rel) => "/",
+            var rel => "/" + rel
+        });
+
+        Navigation.NavigateTo($"{KeycloakSessionConstants.SessionExpiredPath}?returnUrl={returnUrl}", forceLoad: true);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            SessionNotifier.SessionInvalidated -= HandleSessionInvalidatedAsync;
+        }
+    }
+}
