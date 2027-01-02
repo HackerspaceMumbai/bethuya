@@ -100,7 +100,24 @@ public class EventFlowTests : BethuyaE2ETest
     [TestMethod]
     public async Task HomePlanButton_ShouldNavigateToPlanPage()
     {
-        await GotoWithBudgetAsync("/member/home");
+        var backendUrl = Environment.GetEnvironmentVariable("BETHUYA_BACKEND_URL")
+            ?? Environment.GetEnvironmentVariable("ASPIRE_BACKEND_URL")
+            ?? "http://localhost:8080";
+        var profileResponse = await Page.APIRequest.PostAsync($"{backendUrl}/api/profile", new()
+        {
+            Headers = new Dictionary<string, string> { ["X-Bethuya-Dev-Persona"] = "Vikram" },
+            DataObject = new
+            {
+                firstName = "Vikram",
+                lastName = "Organizer",
+                email = "vikram@bethuya.dev",
+                occupationStatus = "Independent / Freelancer",
+                companyName = "HackerspaceMumbai"
+            }
+        });
+        Assert.IsTrue(profileResponse.Ok, $"Expected Vikram mandatory profile setup to succeed, got {(int)profileResponse.Status}.");
+
+        await GotoWithBudgetAsync("/dev/persona/Vikram?returnUrl=/member/home");
 
         // Wait for Blazor interactive rendering within budget
         var createBtn = Page.Locator("[data-test='plan-event-cta'] button").First;
@@ -136,6 +153,8 @@ public class EventFlowTests : BethuyaE2ETest
             Page.Locator("[data-test='plan-event-page']"),
             PerformanceBudgets.NavigationMs);
 
+        await PreparePlanFormAsync();
+
         // Wait for the plan form to be interactive (Blazor Server circuit)
         var submitBtn = Page.Locator("[data-test='publish-event-btn'] button");
         await Assertions.Expect(submitBtn).ToBeEnabledAsync(new() { Timeout = PerformanceBudgets.InteractiveReadyMs });
@@ -162,6 +181,7 @@ public class EventFlowTests : BethuyaE2ETest
     {
         // Create a deterministic published event first so the list renders a view button
         await GotoWithBudgetAsync("/events/plan");
+        await PreparePlanFormAsync();
         var submitBtn = Page.Locator("[data-test='publish-event-btn'] button");
         await Assertions.Expect(submitBtn).ToBeEnabledAsync(new() { Timeout = PerformanceBudgets.InteractiveReadyMs });
 
@@ -245,10 +265,19 @@ public class EventFlowTests : BethuyaE2ETest
             }
             """);
         var personaToggle = Page.Locator("[data-test='dev-persona-toggle'] button");
-        if (await personaToggle.IsVisibleAsync()
-            && (await personaToggle.InnerTextAsync()).Contains("Hide dev personas", StringComparison.Ordinal))
+        if (await personaToggle.IsVisibleAsync())
         {
-            await personaToggle.ClickAsync();
+            await Page.WaitForFunctionAsync("""
+                () => {
+                    const button = document.querySelector("[data-test='dev-persona-toggle'] button");
+                    return button && Array.from(button.attributes).some(attribute => attribute.name.startsWith("_bl_"));
+                }
+                """);
+            if ((await personaToggle.InnerTextAsync()).Contains("Hide dev personas", StringComparison.Ordinal))
+            {
+                await personaToggle.ClickAsync();
+                await Assertions.Expect(Page.Locator("[data-test='persona-selector']")).ToBeHiddenAsync();
+            }
         }
     }
 }
