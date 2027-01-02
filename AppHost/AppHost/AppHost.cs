@@ -84,11 +84,71 @@ if (keyVault is not null)
 // The preview Keycloak package sets KC_HEALTH_ENABLED=true (boolean literal) in its container
 // env vars. ACA's BaseContainerAppContext.ProcessValue cannot handle booleans, causing
 // "Unsupported value type System.Boolean" during aspire deploy. In production, use Entra ID.
+var keycloakAuthEnabled = builder.ResolveBoolean("Keycloak:Enabled");
+if (keycloakAuthEnabled && builder.ExecutionContext.IsPublishMode)
+{
+    throw new InvalidOperationException(
+        "Keycloak:Enabled is local-development only; configure Entra ID for publish mode.");
+}
+
+var keycloakDisableDataVolume = builder.ResolveBoolean("Keycloak:DisableDataVolume");
+var keycloakDataVolumeName = builder.Configuration["Keycloak:DataVolumeName"];
+var keycloakRealmImportPath = builder.Configuration["Keycloak:RealmImportPath"];
+var keycloakRealm = string.IsNullOrWhiteSpace(builder.Configuration["Keycloak:Realm"])
+    ? "bethuya"
+    : builder.Configuration["Keycloak:Realm"]!;
+var keycloakWebClientId = string.IsNullOrWhiteSpace(builder.Configuration["Keycloak:WebClientId"])
+    ? "bethuya-web"
+    : builder.Configuration["Keycloak:WebClientId"]!;
+var keycloakApiAudience = string.IsNullOrWhiteSpace(builder.Configuration["Keycloak:ApiAudience"])
+    ? "bethuya-api"
+    : builder.Configuration["Keycloak:ApiAudience"]!;
+
+if (keycloakAuthEnabled
+    && string.IsNullOrWhiteSpace(keycloakRealmImportPath)
+    && (!string.Equals(keycloakRealm, "bethuya", StringComparison.Ordinal)
+        || !string.Equals(keycloakWebClientId, "bethuya-web", StringComparison.Ordinal)
+        || !string.Equals(keycloakApiAudience, "bethuya-api", StringComparison.Ordinal)))
+{
+    throw new InvalidOperationException(
+        "Non-default Keycloak:Realm, Keycloak:WebClientId, or Keycloak:ApiAudience requires Keycloak:RealmImportPath pointing to a matching realm import directory.");
+}
+
+IResourceBuilder<ParameterResource>? keycloakWebClientSecret = null;
+IResourceBuilder<ParameterResource>? keycloakDevUserPassword = null;
 IResourceBuilder<KeycloakResource>? keycloak = null;
 if (builder.IsLocalDevelopment())
 {
-    keycloak = builder.AddKeycloak("keycloak", 8081)
-        .WithDataVolume();
+    keycloak = builder.AddKeycloak("keycloak", 8081);
+
+    if (!keycloakDisableDataVolume)
+    {
+        if (!string.IsNullOrWhiteSpace(keycloakDataVolumeName))
+        {
+            keycloak.WithDataVolume(keycloakDataVolumeName);
+        }
+        else
+        {
+            keycloak.WithDataVolume();
+        }
+    }
+
+    if (keycloakAuthEnabled)
+    {
+        keycloakWebClientSecret = builder.AddParameter("keycloak-web-client-secret", secret: true);
+        keycloakDevUserPassword = builder.AddParameter("keycloak-dev-user-password", secret: true);
+
+        var realmDir = Path.GetFullPath(string.IsNullOrWhiteSpace(keycloakRealmImportPath)
+            ? Path.Combine(builder.AppHostDirectory, "Realms")
+            : keycloakRealmImportPath);
+
+        // Keycloak 26 --import-realm natively substitutes ${VAR_NAME} placeholders from container
+        // environment variables (without the "env." prefix).
+        keycloak
+            .WithRealmImport(realmDir)
+            .WithEnvironment("BETHUYA_KEYCLOAK_WEB_CLIENT_SECRET", keycloakWebClientSecret)
+            .WithEnvironment("BETHUYA_KEYCLOAK_DEV_USER_PASSWORD", keycloakDevUserPassword);
+    }
 }
 
 IResourceBuilder<DotnetProjectResource>? plannerHosted = null;
@@ -319,6 +379,36 @@ if (keycloak is not null)
 {
     backend.WithReference(keycloak);
     web.WithReference(keycloak);
+
+    if (keycloakAuthEnabled)
+    {
+        var keycloakHttpEndpoint = keycloak.GetEndpoint("http");
+        var keycloakAuthority = ReferenceExpression.Create($"{keycloakHttpEndpoint}/realms/{keycloakRealm}");
+
+        // Web forces https://backend whenever Authentication:Provider != None so bearer tokens
+        // never traverse plaintext HTTP service discovery.
+        backend
+            .WithHttpsEndpoint(name: "https")
+            .WaitFor(keycloak)
+            .WithEnvironment("Authentication__Provider", "Keycloak")
+            .WithEnvironment("Authentication__Keycloak__Authority", keycloakAuthority)
+            .WithEnvironment("Authentication__Keycloak__Audience", keycloakApiAudience)
+            .WithEnvironment("Authentication__Keycloak__ClientId", string.Empty);
+
+        web
+            .WaitFor(keycloak)
+            .WithEnvironment("Authentication__Provider", "Keycloak")
+            .WithEnvironment("Authentication__Keycloak__Authority", keycloakAuthority)
+            .WithEnvironment("Authentication__Keycloak__ClientId", keycloakWebClientId)
+            .WithEnvironment("Authentication__Keycloak__ClientSecret", keycloakWebClientSecret!)
+            .WithEnvironment("Authentication__Keycloak__Audience", keycloakApiAudience);
+
+        var refreshBeforeSeconds = builder.Configuration["Authentication:Keycloak:RefreshBeforeExpirationSeconds"];
+        if (!string.IsNullOrWhiteSpace(refreshBeforeSeconds))
+        {
+            web.WithEnvironment("Authentication__Keycloak__RefreshBeforeExpirationSeconds", refreshBeforeSeconds);
+        }
+    }
 }
 
 // Scalar API reference - dev only; no Scalar container in Azure.

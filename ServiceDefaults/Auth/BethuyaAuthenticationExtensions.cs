@@ -1,5 +1,8 @@
+using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -44,6 +47,7 @@ public static class BethuyaAuthenticationExtensions
             return builder;
         }
 
+        var isDevelopment = builder.Environment.IsDevelopment();
         var services = builder.Services;
         services.AddAuthentication(options =>
             {
@@ -54,7 +58,7 @@ public static class BethuyaAuthenticationExtensions
             .AddCookie(CookieAuthenticationDefaults.AuthenticationScheme)
             .AddOpenIdConnect(OpenIdConnectDefaults.AuthenticationScheme, oidc =>
             {
-                ConfigureOidc(oidc, authOptions);
+                ConfigureOidc(oidc, authOptions, isDevelopment);
             });
 
         services.AddCascadingAuthenticationState();
@@ -85,6 +89,13 @@ public static class BethuyaAuthenticationExtensions
             return builder;
         }
 
+        if (authOptions.Provider == AuthProviderType.Keycloak
+            && string.IsNullOrWhiteSpace(authOptions.Keycloak.Audience))
+        {
+            throw new InvalidOperationException(
+                "Authentication:Keycloak:Audience must be configured when Authentication:Provider is set to Keycloak.");
+        }
+
         var isDevelopment = builder.Environment.IsDevelopment();
         var services = builder.Services;
         services.AddAuthentication()
@@ -101,6 +112,22 @@ public static class BethuyaAuthenticationExtensions
                 jwt.TokenValidationParameters.ValidateLifetime = true;
                 jwt.TokenValidationParameters.ValidateIssuerSigningKey = true;
                 jwt.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(30);
+
+                if (authOptions.Provider == AuthProviderType.Keycloak)
+                {
+                    var roleClaimType = jwt.TokenValidationParameters.RoleClaimType;
+                    jwt.Events ??= new JwtBearerEvents();
+                    var existingOnTokenValidated = jwt.Events.OnTokenValidated;
+                    jwt.Events.OnTokenValidated = async context =>
+                    {
+                        if (existingOnTokenValidated is not null)
+                        {
+                            await existingOnTokenValidated(context);
+                        }
+
+                        ProjectKeycloakRoles(context.Principal, roleClaimType);
+                    };
+                }
             });
 
         return builder;
@@ -183,7 +210,7 @@ public static class BethuyaAuthenticationExtensions
         return endpoints;
     }
 
-    private static void ConfigureOidc(OpenIdConnectOptions oidc, BethuyaAuthOptions authOptions)
+    private static void ConfigureOidc(OpenIdConnectOptions oidc, BethuyaAuthOptions authOptions, bool isDevelopment)
     {
         oidc.ResponseType = OpenIdConnectResponseType.Code;
         oidc.SaveTokens = true;
@@ -207,7 +234,7 @@ public static class BethuyaAuthenticationExtensions
                 ConfigureAuth0(oidc, authOptions.Auth0);
                 break;
             case AuthProviderType.Keycloak:
-                ConfigureKeycloak(oidc, authOptions.Keycloak);
+                ConfigureKeycloak(oidc, authOptions.Keycloak, isDevelopment);
                 break;
         }
     }
@@ -237,12 +264,176 @@ public static class BethuyaAuthenticationExtensions
         }
     }
 
-    private static void ConfigureKeycloak(OpenIdConnectOptions oidc, KeycloakOptions keycloak)
+    private static void ConfigureKeycloak(OpenIdConnectOptions oidc, KeycloakOptions keycloak, bool isDevelopment)
     {
         oidc.Authority = keycloak.Authority;
         oidc.ClientId = keycloak.ClientId;
         oidc.ClientSecret = keycloak.ClientSecret;
         oidc.CallbackPath = keycloak.CallbackPath;
+
+        if (isDevelopment && IsHttpAuthority(keycloak.Authority))
+        {
+            oidc.RequireHttpsMetadata = false;
+        }
+
+        var roleClaimType = oidc.TokenValidationParameters.RoleClaimType;
+        oidc.Events ??= new OpenIdConnectEvents();
+
+        var existingOnTokenValidated = oidc.Events.OnTokenValidated;
+        oidc.Events.OnTokenValidated = async context =>
+        {
+            if (existingOnTokenValidated is not null)
+            {
+                await existingOnTokenValidated(context);
+            }
+
+            ProjectKeycloakRoles(context.Principal, roleClaimType);
+        };
+
+        var existingOnUserInfoReceived = oidc.Events.OnUserInformationReceived;
+        oidc.Events.OnUserInformationReceived = async context =>
+        {
+            if (existingOnUserInfoReceived is not null)
+            {
+                await existingOnUserInfoReceived(context);
+            }
+
+            ProjectKeycloakRolesFromUserInfo(context.Principal, context.User.RootElement, roleClaimType);
+        };
+    }
+
+    private static bool IsHttpAuthority(string? authority)
+        => Uri.TryCreate(authority, UriKind.Absolute, out var uri)
+            && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase);
+
+    private static void ProjectKeycloakRoles(ClaimsPrincipal? principal, string roleClaimType)
+    {
+        if (principal?.Identity is not ClaimsIdentity identity)
+        {
+            return;
+        }
+
+        var realmAccessValues = identity.FindAll("realm_access")
+            .Select(claim => claim.Value)
+            .ToArray();
+
+        foreach (var rawJson in realmAccessValues)
+        {
+            AddDistinctRoleClaims(identity, roleClaimType, ExtractRolesFromRealmAccess(rawJson));
+        }
+
+        DeduplicateClaims(identity, roleClaimType);
+    }
+
+    private static void ProjectKeycloakRolesFromUserInfo(
+        ClaimsPrincipal? principal,
+        JsonElement userInfo,
+        string roleClaimType)
+    {
+        if (principal?.Identity is not ClaimsIdentity identity)
+        {
+            return;
+        }
+
+        if (userInfo.ValueKind == JsonValueKind.Object)
+        {
+            if (userInfo.TryGetProperty("roles", out var rolesElement))
+            {
+                AddDistinctRoleClaims(identity, roleClaimType, ExtractStringValues(rolesElement));
+            }
+
+            if (userInfo.TryGetProperty("realm_access", out var realmAccessElement)
+                && realmAccessElement.ValueKind == JsonValueKind.Object
+                && realmAccessElement.TryGetProperty("roles", out var realmRolesElement))
+            {
+                AddDistinctRoleClaims(identity, roleClaimType, ExtractStringValues(realmRolesElement));
+            }
+        }
+
+        DeduplicateClaims(identity, roleClaimType);
+    }
+
+    private static void AddDistinctRoleClaims(
+        ClaimsIdentity identity,
+        string roleClaimType,
+        IEnumerable<string> roles)
+    {
+        var existing = identity.FindAll(roleClaimType)
+            .Select(claim => claim.Value)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var role in roles)
+        {
+            if (!string.IsNullOrWhiteSpace(role) && existing.Add(role))
+            {
+                identity.AddClaim(new Claim(roleClaimType, role));
+            }
+        }
+    }
+
+    private static void DeduplicateClaims(ClaimsIdentity identity, string claimType)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var claim in identity.FindAll(claimType).ToArray())
+        {
+            if (!seen.Add(claim.Value))
+            {
+                identity.RemoveClaim(claim);
+            }
+        }
+    }
+
+    private static List<string> ExtractRolesFromRealmAccess(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("roles", out var rolesElement))
+            {
+                return ExtractStringValues(rolesElement);
+            }
+        }
+        catch (JsonException)
+        {
+            // Malformed realm_access claim yields no role projections (fail closed).
+        }
+
+        return [];
+    }
+
+    private static List<string> ExtractStringValues(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var single = element.GetString();
+            return string.IsNullOrWhiteSpace(single) ? [] : [single];
+        }
+
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            var values = new List<string>();
+            foreach (var item in element.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var value = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(value))
+                    {
+                        values.Add(value);
+                    }
+                }
+            }
+
+            return values;
+        }
+
+        return [];
     }
 
     private static string GetAuthority(BethuyaAuthOptions options) => options.Provider switch
@@ -259,7 +450,7 @@ public static class BethuyaAuthenticationExtensions
     {
         AuthProviderType.Entra => options.Entra.ClientId,
         AuthProviderType.Auth0 => options.Auth0.Audience,
-        AuthProviderType.Keycloak => options.Keycloak.ClientId,
+        AuthProviderType.Keycloak => options.Keycloak.Audience,
         _ => ""
     };
 
@@ -267,7 +458,7 @@ public static class BethuyaAuthenticationExtensions
     {
         AuthProviderType.Entra => "roles",
         AuthProviderType.Auth0 => "https://bethuya.dev/roles",
-        AuthProviderType.Keycloak => "realm_access",
+        AuthProviderType.Keycloak => "roles",
         _ => "role"
     };
 }

@@ -109,9 +109,17 @@ if (authOptions.Provider == AuthProviderType.None)
         builder.Services.AddSingleton<IDevPersonaToolbarFeature, DevPersonaToolbarFeature>();
     }
 }
+else if (authOptions.Provider == AuthProviderType.Keycloak)
+{
+    // Keycloak: Web-only Duende 4.3.0 server-side token store (ID token only in cookie),
+    // per-sign-in session isolation, circuit-safe token forwarding, and revocation on sign-out.
+    builder.Services.AddScoped<ICurrentUserService, ClaimsCurrentUserService>();
+    builder.Services.AddHttpContextAccessor();
+    builder.AddBethuyaKeycloakWebTokenManagement();
+}
 else
 {
-    // Production: real OIDC auth state + claims-based user service
+    // Entra / Auth0: unchanged existing OIDC auth state + cookie token forwarding.
     builder.Services.AddScoped<AuthenticationStateProvider, PersistingRevalidatingAuthenticationStateProvider>();
     builder.Services.AddScoped<ICurrentUserService, ClaimsCurrentUserService>();
     builder.Services.AddHttpContextAccessor();
@@ -126,7 +134,11 @@ else
 // is forwarded as X-Bethuya-Dev-Persona so the Backend constructs the matching persona principal.
 IHttpClientBuilder ConfigureBackendAuth(IHttpClientBuilder clientBuilder)
 {
-    if (authOptions.Provider != AuthProviderType.None)
+    if (authOptions.Provider == AuthProviderType.Keycloak)
+    {
+        clientBuilder.AddHttpMessageHandler<KeycloakBackendAccessTokenHandler>();
+    }
+    else if (authOptions.Provider != AuthProviderType.None)
     {
         clientBuilder.AddHttpMessageHandler<BackendAccessTokenHandler>();
     }
@@ -310,6 +322,10 @@ app.MapStaticAssets();
 
 // Auth endpoints (login/logout/user-info) — only functional when a provider is configured
 app.MapBethuyaAuthEndpoints();
+if (authOptions.Provider == AuthProviderType.Keycloak)
+{
+    app.MapKeycloakSessionEndpoints();
+}
 app.MapSocialProfileConnectionEndpoints();
 
 // Dev-only persona selection endpoints (Provider=None + Development only).

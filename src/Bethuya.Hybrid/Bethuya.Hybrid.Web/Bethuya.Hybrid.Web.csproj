@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <PackageReference Include="BlazorBlueprint.Components" />
+    <PackageReference Include="Duende.AccessTokenManagement.OpenIdConnect" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
     <ProjectReference Include="..\Bethuya.Hybrid.Web.Client\Bethuya.Hybrid.Web.Client.csproj" />
     <ProjectReference Include="..\Bethuya.Hybrid.Shared\Bethuya.Hybrid.Shared.csproj" />

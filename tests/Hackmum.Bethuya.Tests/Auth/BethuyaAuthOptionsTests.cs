@@ -38,6 +38,7 @@ public class BethuyaAuthOptionsTests
         await Assert.That(options.Keycloak.Authority).IsEqualTo("");
         await Assert.That(options.Keycloak.ClientId).IsEqualTo("");
         await Assert.That(options.Keycloak.ClientSecret).IsEqualTo("");
+        await Assert.That(options.Keycloak.Audience).IsEqualTo("");
         await Assert.That(options.Keycloak.CallbackPath).IsEqualTo("/signin-oidc");
     }
 

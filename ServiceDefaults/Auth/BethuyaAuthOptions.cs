@@ -51,5 +51,11 @@ public sealed class KeycloakOptions
     public string Authority { get; set; } = "";
     public string ClientId { get; set; } = "";
     public string ClientSecret { get; set; } = "";
+
+    /// <summary>
+    /// Expected Backend API audience (<c>aud</c>), distinct from <see cref="ClientId"/>.
+    /// Used by the Backend JWT Bearer validator.
+    /// </summary>
+    public string Audience { get; set; } = "";
     public string CallbackPath { get; set; } = "/signin-oidc";
 }
